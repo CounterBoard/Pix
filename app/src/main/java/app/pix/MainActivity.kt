@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
                 .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
                 .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
             ContextCompat.startForegroundService(this, serviceIntent)
-            captureStatus.text = "Захват запущен. Выберите Telegram в системном окне и вернитесь сюда для калибровки."
+            captureStatus.text = "Захват разрешён. Переключитесь в Telegram: Pix получает кадры выбранного приложения и обновляет предпросмотр."
         }
 
     private val captureReceiver = object : BroadcastReceiver() {
