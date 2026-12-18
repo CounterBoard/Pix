@@ -245,8 +245,9 @@ class PixAccessibilityService : AccessibilityService() {
             val sampleColor = sampleAt(screen, point.x.toInt(), point.y.toInt())
             screen.recycle()
 
-            val currentHex = when (val recognized = BoardColorRecognition.recognize(sampleColor)) {
+            val currentHex: String? = when (val recognized = BoardColorRecognition.recognize(sampleColor)) {
                 is PaletteRecognition.Exact -> recognized.hex
+                PaletteRecognition.EmptyCanvas -> null
                 is PaletteRecognition.Darkened -> {
                     pauseDrawing("Клетка выглядит затемнённой. Pix не будет угадывать её исходный цвет.")
                     return@captureWithGuideHidden
@@ -268,7 +269,7 @@ class PixAccessibilityService : AccessibilityService() {
                 cellY
             )
 
-            if (currentHex.equals(targetHex, ignoreCase = true)) {
+            if (currentHex?.equals(targetHex, ignoreCase = true) == true) {
                 finishCellAndScheduleNext()
             } else {
                 pendingTargetHex = targetHex
