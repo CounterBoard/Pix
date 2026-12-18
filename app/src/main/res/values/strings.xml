@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Pix</string>
+    <string name="accessibility_service_description">Pix uses user-enabled accessibility gestures to place the selected pixel-art template in Pixel Battle. It checks interface positions and individual cell colors, and never presses game navigation or toolbar controls.</string>
 </resources>
