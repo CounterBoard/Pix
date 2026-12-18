@@ -13,28 +13,26 @@ Android companion app for preparing pixel-art templates and aligning them over T
 - Import an image using the Android content picker.
 - Resize to a pixel grid with fixed aspect ratio; height is calculated from source dimensions.
 - Quantize pixels to the Pixel Battle 16-color palette.
-- Show a translucent floating template over another app.
-- A dedicated draggable grip moves the template; the image window is non-touchable so game-board taps pass through to Telegram.
-- The overlay runs as a user-started foreground service with an ongoing notification.
-- Palette model includes the exact 4×4 swatch arrangement visible in the supplied screenshots.
+- Show a translucent floating template over another app. Its image is touch-through; a separate grip moves it.
+- Start a user-consented MediaProjection session. On Android 14+, the system picker lets the user choose app content; select Telegram rather than the entire display so Pix's overlay is excluded from captured frames.
+- Capture the selected app into an ImageReader, update a cached JPEG preview, and handle captured-content resize callbacks.
+- Calibrate the board from two tapped cell centers in the captured preview: the upper-left template cell and lower-right template cell. Pinch to zoom and drag to pan the preview before selecting the points.
+- Save the calibration transform and status-bar offset for later touch-coordinate mapping.
+- Analyze calibrated cell centers against the exact 16-color palette.
 
-## Screen color recognition rules
+## Color-state handling
 
-The supplied screenshots show two distinct visual states:
+The supplied screenshots show a 4×4 palette window that dims the board behind it. A selected board cell may also appear darker after it is tapped.
 
-1. On the regular board, cells can be sampled.
-2. Opening the game's color palette dims the board behind the palette.
+Pix therefore applies separate rules:
 
-A selected board cell may also appear darker after it is tapped. Therefore:
+- A clean reference frame is saved only when the user confirms that the palette is closed and no cell is selected.
+- A broad dim layer is detected from the median brightness ratio of up to 256 calibrated board samples. A single or small number of darkened cells cannot trigger the palette-open state.
+- Frames classified as palette-open are not used to update cell colors.
+- A selected cell's darkened sample is classified separately from an exact palette color. The last clean cell color remains cached and is not overwritten.
+- The palette swatch lookup follows the screenshot's exact 4×4 arrangement.
 
-- A cell's board color must be sampled from a clean board frame before selecting that cell.
-- Frames captured while the game palette is open are not valid for board-color comparison.
-- A later darkened sample must not overwrite the cached pre-selection color.
-- A darkened shade is classified separately from a true palette match; it is never silently assigned to another palette color.
-- If no clean observation exists yet, the cell remains unknown and must be sampled after returning to the regular board state.
-- The screen-capture pipeline must hide or otherwise exclude Pix's own translucent template while sampling, so the template tint is not mistaken for the game's board color.
-
-The app currently contains the reusable color-analysis, palette-grid, and stable-cell-cache logic with JVM unit tests. Live MediaProjection capture, coordinate calibration, and the placement state machine remain later milestones.
+The user must capture a clean reference after calibration before analyzing later frames. Screen capture is refreshed periodically while the user-approved session is active.
 
 ## Build
 
@@ -44,11 +42,18 @@ Open the project in Android Studio with Android 16 SDK Platform 36 installed, or
 gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 ```
 
-GitHub Actions installs Android 16 SDK Platform 36, runs unit tests, and produces a debug APK artifact.
+GitHub Actions installs Android 16 SDK Platform 36, runs JVM unit tests, builds the debug APK, and uploads it as the `Pix-debug` artifact.
+
+## Still to implement
+
+- Automatic detection of a changed game coordinate/zoom state and calibration invalidation beyond capture-size changes.
+- A full placement state machine with pause/resume and durable per-cell progress.
+- Accessibility-driven taps for selecting palette swatches, board cells, and the game's Place button.
+- Five-second pacing, completion confirmation, retry handling, and safe stop behavior.
 
 ## Permissions and limitations
 
-Overlay display and the foreground overlay service require explicit user approval / system permissions. Screen capture must be started by the user for each session and requires the `mediaProjection` foreground-service type when implemented. Accessibility gestures also require explicit user enablement. The app must pause when the game UI is in an uncertain state. Automated interaction may be restricted by the game operator's rules.
+Overlay display, foreground services, screen capture, and accessibility gestures require explicit user consent / enablement. Android requires user consent for every new MediaProjection session, and each projection token is single-use for creating a virtual display. The app pauses when screen state or calibration is uncertain. Automated interaction may be restricted by the game operator's rules.
 
 ## Palette
 
@@ -56,4 +61,4 @@ Supplied palette values (in the order provided):
 
 `#0E1022 #FFFFFF #9CA3AF #374151 #22C55E #FACC15 #F97316 #EF4444 #14B8A6 #3B82F6 #6366F1 #A855F7 #06B6D4 #FDE047 #92400E #EC4899`
 
-The on-screen swatch grid order is documented separately in `PaletteGrid.rows`.
+The screenshot-derived visual swatch order is documented in `PaletteGrid.rows`.
