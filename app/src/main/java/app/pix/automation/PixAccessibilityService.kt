@@ -18,7 +18,6 @@ import android.widget.Toast
 import app.pix.model.BoardCellKey
 import app.pix.model.BoardColorRecognition
 import app.pix.model.PaletteRecognition
-import app.pix.model.PixelArtProcessor
 import app.pix.model.PixelDrawOrder
 import app.pix.model.PixelDrawOrderStore
 import app.pix.model.PixelPalette
@@ -105,7 +104,6 @@ class PixAccessibilityService : AccessibilityService() {
             stopAfterCurrentCell = false
             guardPassActive = false
             guardMismatchCells.clear()
-            templateBitmap?.let { prepareTargetColors(it) }
             toast("Защита включена. Pix будет непрерывно проверять и исправлять шаблон.")
             if (!running) startDrawing()
         } else {
