@@ -296,11 +296,14 @@ class TemplateOverlayService : Service() {
     }
 
     private fun moveOverlay(dx: Int, dy: Int) {
-        if (locked) return
-        guideParams?.let { params ->
-            params.x += dx
-            params.y += dy
-            guideView?.let { windowManager?.updateViewLayout(it, params) }
+        // Once locked, the guide stays fixed but the floating controls can still
+        // be moved out of the way without disturbing the image alignment.
+        if (!locked) {
+            guideParams?.let { params ->
+                params.x += dx
+                params.y += dy
+                guideView?.let { windowManager?.updateViewLayout(it, params) }
+            }
         }
         controlParams?.let { params ->
             params.x += dx
@@ -324,6 +327,17 @@ class TemplateOverlayService : Service() {
             .putBoolean(KEY_LOCKED, locked)
             .putFloat(KEY_ALPHA, guideAlpha)
             .apply()
+
+        controlBar?.let { controls ->
+            val controlLocation = IntArray(2)
+            controls.getLocationOnScreen(controlLocation)
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putInt(KEY_CONTROL_X, controlLocation[0])
+                .putInt(KEY_CONTROL_Y, controlLocation[1])
+                .putInt(KEY_CONTROL_WIDTH, controls.width)
+                .putInt(KEY_CONTROL_HEIGHT, controls.height)
+                .apply()
+        }
     }
 
     private fun removeWindows() {
@@ -384,6 +398,10 @@ class TemplateOverlayService : Service() {
         const val KEY_SCREEN_HEIGHT = "screen_height"
         const val KEY_LOCKED = "locked"
         const val KEY_ALPHA = "alpha"
+        const val KEY_CONTROL_X = "control_x"
+        const val KEY_CONTROL_Y = "control_y"
+        const val KEY_CONTROL_WIDTH = "control_width"
+        const val KEY_CONTROL_HEIGHT = "control_height"
 
         private const val CHANNEL_ID = "pix_template_overlay"
         private const val NOTIFICATION_ID = 1601
