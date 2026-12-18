@@ -99,6 +99,7 @@ class PixAccessibilityService : AccessibilityService() {
             stopAfterCurrentCell = false
             guardPassActive = false
             guardMismatchCells.clear()
+            templateBitmap?.let { prepareTargetColors(it) }
             toast("Защита включена. Pix будет непрерывно проверять и исправлять шаблон.")
             if (!running) startDrawing()
         } else {
@@ -150,14 +151,10 @@ class PixAccessibilityService : AccessibilityService() {
         }
         templateBitmap?.recycle()
         templateBitmap = bitmap
-        targetHexByCell = Array(gridWidth * gridHeight) { index ->
-            PixelArtProcessor.averageCellColor(
-                bitmap,
-                gridWidth,
-                gridHeight,
-                index % gridWidth,
-                index / gridWidth
-            )
+        targetHexByCell = if (guardMode) {
+            buildTargetColors(bitmap)
+        } else {
+            null
         }
         guardPassActive = false
         guardMismatchCells.clear()
@@ -537,6 +534,21 @@ class PixAccessibilityService : AccessibilityService() {
             nextCellRunnable = null
             processNextCell()
         }.also { handler.post(it) }
+    }
+
+    private fun buildTargetColors(bitmap: Bitmap): Array<String> =
+        Array(gridWidth * gridHeight) { index ->
+            PixelArtProcessor.averageCellColor(
+                bitmap,
+                gridWidth,
+                gridHeight,
+                index % gridWidth,
+                index / gridWidth
+            )
+        }
+
+    private fun prepareTargetColors(bitmap: Bitmap) {
+        if (targetHexByCell == null) targetHexByCell = buildTargetColors(bitmap)
     }
 
     private fun targetColorForCell(cellX: Int, cellY: Int): String? {
