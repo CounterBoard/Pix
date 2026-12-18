@@ -638,7 +638,7 @@ class PixAccessibilityService : AccessibilityService() {
                 guardPassActive = false
                 currentCell = 0
                 saveProgressState()
-                toast("Защита: все доступные пиксели совпадают. Продолжаю проверку.")
+                publishAutomationStatus("Защита активна: все доступные пиксели совпадают. Продолжаю проверку.")
                 cancelNext()
                 nextCellRunnable = Runnable {
                     nextCellRunnable = null
@@ -832,16 +832,21 @@ class PixAccessibilityService : AccessibilityService() {
         nextCellRunnable = null
     }
 
-    private fun toast(message: String) {
-        // Keep the result visible on the floating toolbar after the short toast
-        // disappears. This is especially important when Start is rejected by
-        // screen recognition or a safety check.
+    private fun publishAutomationStatus(message: String) {
+        // The floating toolbar remains visible while screenshot colors are checked.
         sendBroadcast(
             Intent(TemplateOverlayService.ACTION_AUTOMATION_STATUS)
                 .setPackage(packageName)
                 .putExtra(TemplateOverlayService.EXTRA_AUTOMATION_STATUS, message)
                 .putExtra(TemplateOverlayService.EXTRA_GUARD_ACTIVE, guardMode)
         )
+    }
+
+    private fun toast(message: String) {
+        // Keep the result visible on the floating toolbar after the short toast
+        // disappears. This is especially important when Start is rejected by
+        // screen recognition or a safety check.
+        publishAutomationStatus(message)
         handler.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
     }
 
