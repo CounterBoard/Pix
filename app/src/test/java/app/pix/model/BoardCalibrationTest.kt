@@ -17,7 +17,7 @@ class BoardCalibrationTest {
 
         assertEquals(ScreenPoint(100f, 224f), calibration.screenCenterForCell(0, 0))
         assertEquals(ScreenPoint(300f, 324f), calibration.screenCenterForCell(10, 5))
-        assertEquals(ScreenPoint(200f, 274f), calibration.screenCenterForCell(5, 2))
+        assertEquals(ScreenPoint(200f, 264f), calibration.screenCenterForCell(5, 2))
         assertNull(calibration.screenCenterForCell(11, 0))
     }
 
