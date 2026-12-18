@@ -32,6 +32,7 @@ class PixAccessibilityService : AccessibilityService() {
     private var running = false
     private var paused = false
     private var currentCell = 0
+    private var skippedCells = 0
     private var currentPhase = CellPhase.CHECK_CELL
     private var pendingTargetHex: String? = null
     private var gridWidth = 0
@@ -126,6 +127,7 @@ class PixAccessibilityService : AccessibilityService() {
         val progress = getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE)
         currentCell = progress.getInt(PROGRESS_CELL, 0).coerceIn(0, gridWidth * gridHeight)
         currentPhase = CellPhase.from(progress.getInt(PROGRESS_PHASE, CellPhase.CHECK_CELL.value))
+        if (currentCell == 0) skippedCells = 0
         pendingTargetHex = progress.getString(PROGRESS_TARGET_HEX, null)
         if (currentPhase != CellPhase.CHECK_CELL && pendingTargetHex.isNullOrBlank()) {
             currentPhase = CellPhase.CHECK_CELL
@@ -155,10 +157,10 @@ class PixAccessibilityService : AccessibilityService() {
                 currentPhase = CellPhase.COLOR_CHOSEN
                 saveProgressState()
             }
-            val safe = validateAllCellPositions(screen.width, screen.height)
+            val hasDrawableCells = validateAllCellPositions(screen.width, screen.height)
             screen.recycle()
-            if (!safe) {
-                pauseDrawing("Часть шаблона попадает на элементы интерфейса. Переместите или уменьшите изображение.")
+            if (!hasDrawableCells) {
+                pauseDrawing("Все клетки шаблона попадают на запрещённые области. Переместите шаблон или панель Pix.")
                 return@captureWithGuideHidden
             }
             toast("Рисование запущено: ${currentCell + 1} / ${gridWidth * gridHeight}")
@@ -166,16 +168,21 @@ class PixAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * A template may cross a HUD or a floating control. Only those individual
+     * cells are blocked; they must not prevent drawing every other safe cell.
+     */
     private fun validateAllCellPositions(screenWidth: Int, screenHeight: Int): Boolean {
         val size = GameUiProfile.ScreenSize(screenWidth, screenHeight)
         for (row in 0 until gridHeight) {
             for (column in 0 until gridWidth) {
                 val point = cellCenter(column, row)
-                if (!GameUiProfile.isSafeBoardTap(point, size)) return false
-                if (isControlPanelOverlapping(point)) return false
+                if (GameUiProfile.isSafeBoardTap(point, size) &&
+                    !isControlPanelOverlapping(point)
+                ) return true
             }
         }
-        return true
+        return false
     }
 
     private fun processNextCell() {
@@ -187,7 +194,7 @@ class PixAccessibilityService : AccessibilityService() {
         val total = gridWidth * gridHeight
         if (currentCell >= total) {
             running = false
-            toast("Готово! Все клетки шаблона обработаны.")
+            toast("Готово! Пропущено клеток из-за интерфейса: $skippedCells.")
             return
         }
 
@@ -214,7 +221,8 @@ class PixAccessibilityService : AccessibilityService() {
             val point = cellCenter(cellX, cellY)
             if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) {
                 screen.recycle()
-                pauseDrawing("Координата клетки попадает в запрещённую область интерфейса или под панель Pix.")
+                skippedCells++
+                finishCellAndScheduleNext()
                 return@captureWithGuideHidden
             }
 
@@ -504,6 +512,7 @@ class PixAccessibilityService : AccessibilityService() {
         paused = false
         cancelNext()
         currentCell = 0
+        skippedCells = 0
         currentPhase = CellPhase.CHECK_CELL
         pendingTargetHex = null
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
