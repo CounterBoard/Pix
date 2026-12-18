@@ -1,11 +1,20 @@
 package app.pix.model
 
-import android.graphics.Color
+/**
+ * Palette entry stored as an opaque ARGB value. Parsing is implemented locally
+ * so perceptual matching is deterministic in both Android and JVM tests.
+ */
+data class PaletteColor(val hex: String, val color: Int = parsePaletteHex(hex))
 
-data class PaletteColor(val hex: String, val color: Int = Color.parseColor(hex))
+private fun parsePaletteHex(hex: String): Int {
+    val value = hex.removePrefix("#")
+    require(value.length == 6) { "Ожидается цвет в формате #RRGGBB" }
+    val rgb = value.toLong(16).toInt()
+    return (0xFF shl 24) or rgb
+}
 
 object PixelPalette {
-    // The order supplied by the user; retained for deterministic palette processing.
+    // The order supplied by the user; retained for deterministic tie-breaking.
     val colors = listOf(
         PaletteColor("#0E1022"),
         PaletteColor("#FFFFFF"),
@@ -30,15 +39,59 @@ object PixelPalette {
 
     fun swatchPosition(hex: String): SwatchPosition? = PaletteGrid.position(hex)
 
+    /**
+     * Select the perceptually closest available game color in CIELAB (D65).
+     * Unlike raw RGB distance, Lab distance better tracks how different two
+     * colors look to a person, especially across saturated and dark shades.
+     */
     fun nearest(color: Int): PaletteColor {
-        val r = Color.red(color)
-        val g = Color.green(color)
-        val b = Color.blue(color)
-        return colors.minBy { candidate ->
-            val dr = r - Color.red(candidate.color)
-            val dg = g - Color.green(candidate.color)
-            val db = b - Color.blue(candidate.color)
-            0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db
+        val target = toLab(color)
+        var best = colors.first()
+        var bestDistance = Double.POSITIVE_INFINITY
+        for (candidate in colors) {
+            val distance = deltaE76Squared(target, toLab(candidate.color))
+            if (distance < bestDistance) {
+                best = candidate
+                bestDistance = distance
+            }
         }
+        return best
+    }
+
+    private data class Lab(val l: Double, val a: Double, val b: Double)
+
+    private fun toLab(argb: Int): Lab {
+        val red = linearize((argb shr 16 and 0xFF) / 255.0)
+        val green = linearize((argb shr 8 and 0xFF) / 255.0)
+        val blue = linearize((argb and 0xFF) / 255.0)
+
+        // sRGB -> XYZ, D65 reference white.
+        val x = (0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / 0.95047
+        val y = 0.2126729 * red + 0.7151522 * green + 0.0721750 * blue
+        val z = (0.0193339 * red + 0.1191920 * green + 0.9503041 * blue) / 1.08883
+
+        val fx = labPivot(x)
+        val fy = labPivot(y)
+        val fz = labPivot(z)
+        return Lab(
+            l = 116.0 * fy - 16.0,
+            a = 500.0 * (fx - fy),
+            b = 200.0 * (fy - fz)
+        )
+    }
+
+    private fun linearize(channel: Double): Double =
+        if (channel <= 0.04045) channel / 12.92
+        else Math.pow((channel + 0.055) / 1.055, 2.4)
+
+    private fun labPivot(value: Double): Double =
+        if (value > 216.0 / 24389.0) Math.cbrt(value)
+        else (24389.0 / 27.0 * value + 16.0) / 116.0
+
+    private fun deltaE76Squared(first: Lab, second: Lab): Double {
+        val dl = first.l - second.l
+        val da = first.a - second.a
+        val db = first.b - second.b
+        return dl * dl + da * da + db * db
     }
 }
