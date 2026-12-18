@@ -10,8 +10,9 @@ Android companion app for aligning an original-resolution image over Telegram Pi
 
 ## User workflow
 
-1. Load an image. Pix preserves the bitmap at its decoded original dimensions.
+1. Load an image. Pix preserves its original pixel dimensions.
 2. Enter the number of game cells across the image. Grid height is calculated from the original aspect ratio; the aspect ratio is locked.
+3. Pix downsamples the source to the logical grid, maps every cell to the nearest of the 16 game colors, and enlarges the pixel art back to the original dimensions with nearest-neighbour scaling.
 3. Show the floating guide over Telegram.
 4. Align the image visually to the game board. The guide draws low-contrast grid lines at the requested number of cells.
 5. Use the floating grip to move the guide, minus / plus to scale, the lock button to fix its position, and the opacity button to adjust transparency.
@@ -21,10 +22,10 @@ No live screen preview or manual two-point calibration screen is part of the wor
 
 ## High-resolution image and cell map
 
-- The displayed guide uses the original bitmap without pixelating it or converting the visible image to the game's limited palette.
-- Grid width is user-defined; grid height is derived from source aspect ratio.
-- The image remains original-resolution. For each logical game cell Pix computes a representative color from that cell's source-image region and maps only that analysis color to the nearest Pixel Battle palette entry.
-- The original image is never overwritten by the representative colors.
+- The displayed guide is a pixelated, full-resolution bitmap: it contains exactly the requested number of logical blocks across and the aspect-ratio-derived number down.
+- Each logical block is assigned the nearest of the 16 Pixel Battle colors.
+- The pixelated bitmap is enlarged to the source image's original pixel dimensions using nearest-neighbour scaling; no blur or interpolated off-palette colors are introduced.
+- The overlay and automation use the same prepared pixelated image, so each displayed block maps to one target color.
 
 ## Screenshot-derived Pixel Battle UI profile
 
