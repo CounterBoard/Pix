@@ -138,6 +138,11 @@ class PixAccessibilityService : AccessibilityService() {
                 screen.recycle()
                 return@captureWithGuideHidden
             }
+            if (!isTelegramForeground()) {
+                screen.recycle()
+                pauseDrawing("Pix работает только когда Telegram находится на переднем плане.")
+                return@captureWithGuideHidden
+            }
             val isPaletteOpen = GameUiProfile.paletteOpen(screen)
             if (!isPaletteOpen && !GameUiProfile.isPixelBattleScreen(screen)) {
                 screen.recycle()
@@ -199,6 +204,11 @@ class PixAccessibilityService : AccessibilityService() {
             }
 
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            if (!isTelegramForeground()) {
+                screen.recycle()
+                pauseDrawing("Telegram потерял фокус. Расстановка остановлена.")
+                return@captureWithGuideHidden
+            }
             if (GameUiProfile.paletteOpen(screen)) {
                 screen.recycle()
                 pauseDrawing("Открыта палитра. Закройте её и нажмите ▶ для продолжения.")
@@ -467,6 +477,12 @@ class PixAccessibilityService : AccessibilityService() {
             guideX + (x + 0.5f) * guideWidth / gridWidth,
             guideY + (y + 0.5f) * guideHeight / gridHeight
         )
+
+    private fun isTelegramForeground(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val activePackage = root.packageName?.toString()?.lowercase().orEmpty()
+        return activePackage.contains("telegram")
+    }
 
     private fun sampleAt(bitmap: Bitmap, x: Int, y: Int): app.pix.model.RgbSample {
         val color = bitmap.getPixel(x.coerceIn(0, bitmap.width - 1), y.coerceIn(0, bitmap.height - 1))
