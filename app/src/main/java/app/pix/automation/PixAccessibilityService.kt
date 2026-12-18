@@ -143,7 +143,9 @@ class PixAccessibilityService : AccessibilityService() {
             val isPaletteOpen = GameUiProfile.paletteOpen(screen)
             if (!isPaletteOpen && !GameUiProfile.isPixelBattleScreen(screen)) {
                 screen.recycle()
-                pauseDrawing("Не удалось распознать кнопку «Цвет» и «ПОСТАВИТЬ». Откройте Pixel Battle.")
+                pauseDrawing(
+                    "Не распознан Pixel Battle. ${GameUiProfile.diagnostics(screen)}"
+                )
                 return@captureWithGuideHidden
             }
             if (currentPhase == CellPhase.CHECK_CELL && isPaletteOpen) {
@@ -163,7 +165,7 @@ class PixAccessibilityService : AccessibilityService() {
                 pauseDrawing("Все клетки шаблона попадают на запрещённые области. Переместите шаблон или панель Pix.")
                 return@captureWithGuideHidden
             }
-            toast("Рисование запущено: ${currentCell + 1} / ${gridWidth * gridHeight}")
+            toast("Экран распознан. Шаблон проверен; начинаю с клетки ${currentCell + 1}.")
             processNextCell()
         }
     }
@@ -554,6 +556,14 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     private fun toast(message: String) {
+        // Keep the result visible on the floating toolbar after the short toast
+        // disappears. This is especially important when Start is rejected by
+        // screen recognition or a safety check.
+        sendBroadcast(
+            Intent(TemplateOverlayService.ACTION_AUTOMATION_STATUS)
+                .setPackage(packageName)
+                .putExtra(TemplateOverlayService.EXTRA_AUTOMATION_STATUS, message)
+        )
         handler.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
     }
 
