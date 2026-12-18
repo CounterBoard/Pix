@@ -636,6 +636,7 @@ class PixAccessibilityService : AccessibilityService() {
     private fun pauseDrawing(message: String) {
         running = false
         paused = true
+        if (!guardMode) stopAfterCurrentCell = false
         cancelNext()
         toast(message)
     }
