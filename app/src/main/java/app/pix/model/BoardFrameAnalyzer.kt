@@ -81,18 +81,18 @@ class BoardFrameAnalyzer {
         locations: List<Pair<Float, Float>>
     ): Boolean {
         val reference = referenceLuminance ?: return false
-        val ratios = ArrayList<Double>(locations.size)
-        locations.forEachIndexed { index, (x, y) ->
-            val base = reference.getOrNull(index) ?: return@forEachIndexed
-            if (base < MIN_REFERENCE_LUMA) return@forEachIndexed
-            val current = luminance(sampleRgb(frame, x, y)) ?: return@forEachIndexed
-            ratios += current / base
+        val current = locations.mapNotNull { (x, y) ->
+            luminance(sampleRgb(frame, x, y))
         }
-        if (ratios.size < MIN_DIMMING_SAMPLES) return false
-        val sorted = ratios.sorted()
-        val median = sorted[sorted.size / 2]
-        val darkenedFraction = ratios.count { it < DIMMED_SAMPLE_RATIO }.toDouble() / ratios.size
-        return median < MEDIAN_DIMMING_RATIO && darkenedFraction >= MIN_DIMMED_FRACTION
+        return PaletteDimmingDetector.isDimmed(
+            referenceLuminance = reference,
+            currentLuminance = current,
+            minReferenceLuminance = MIN_REFERENCE_LUMA,
+            sampleRatioThreshold = DIMMED_SAMPLE_RATIO,
+            medianRatioThreshold = MEDIAN_DIMMING_RATIO,
+            minimumDimmedFraction = MIN_DIMMED_FRACTION,
+            minimumSamples = MIN_DIMMING_SAMPLES
+        )
     }
 
     /**
