@@ -35,6 +35,8 @@ class PixAccessibilityService : AccessibilityService() {
     private var skippedCells = 0
     private var currentPhase = CellPhase.CHECK_CELL
     private var pendingTargetHex: String? = null
+    private var guardMode = false
+    private var stopAfterCurrentCell = false
     private var gridWidth = 0
     private var gridHeight = 0
     private var guideX = 0
@@ -49,6 +51,7 @@ class PixAccessibilityService : AccessibilityService() {
             when (intent?.action) {
                 ACTION_START_DRAW -> startDrawing()
                 ACTION_STOP_DRAW -> stopDrawing()
+                ACTION_TOGGLE_GUARD -> toggleGuardMode()
             }
         }
     }
@@ -84,6 +87,24 @@ class PixAccessibilityService : AccessibilityService() {
         templateBitmap?.recycle()
         templateBitmap = null
         super.onDestroy()
+    }
+
+    private fun toggleGuardMode() {
+        if (!guardMode) {
+            guardMode = true
+            stopAfterCurrentCell = false
+            toast("Защита включена. Pix будет непрерывно проверять и исправлять шаблон.")
+            if (!running) startDrawing()
+        } else {
+            guardMode = false
+            if (running) {
+                stopAfterCurrentCell = true
+                toast("Защита выключена. Pix завершит текущий пиксель и остановит проверку.")
+            } else {
+                stopAfterCurrentCell = false
+                toast("Защита выключена.")
+            }
+        }
     }
 
     private fun startDrawing() {
@@ -186,14 +207,32 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun processNextCell() {
         if (!running || paused) return
+        if (stopAfterCurrentCell) {
+            stopGuardAfterCurrentCell()
+            return
+        }
         if (currentPhase != CellPhase.CHECK_CELL) {
             continueCurrentCell()
             return
         }
         val total = gridWidth * gridHeight
         if (currentCell >= total) {
-            running = false
-            toast("Готово! Пропущено клеток из-за интерфейса: $skippedCells.")
+            if (guardMode) {
+                // In protection mode, start another full verification pass.
+                // Each pass uses the same normal placement workflow and only
+                // interacts with cells that differ from the prepared template.
+                currentCell = 0
+                skippedCells = 0
+                saveProgressState()
+                cancelNext()
+                nextCellRunnable = Runnable {
+                    nextCellRunnable = null
+                    processNextCell()
+                }.also { handler.postDelayed(it, GUARD_CYCLE_DELAY_MS) }
+            } else {
+                running = false
+                toast("Готово! Пропущено клеток из-за интерфейса: $skippedCells.")
+            }
             return
         }
 
@@ -446,11 +485,24 @@ class PixAccessibilityService : AccessibilityService() {
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
             .putInt(PROGRESS_CELL, currentCell)
             .apply()
+
+        if (stopAfterCurrentCell) {
+            stopGuardAfterCurrentCell()
+            return
+        }
+
         cancelNext()
         nextCellRunnable = Runnable {
             nextCellRunnable = null
             processNextCell()
         }.also { handler.post(it) }
+    }
+
+    private fun stopGuardAfterCurrentCell() {
+        stopAfterCurrentCell = false
+        running = false
+        paused = false
+        toast("Защита выключена. Проверка остановлена.")
     }
 
     private fun captureWithGuideHidden(callback: (Bitmap) -> Unit) {
@@ -590,6 +642,8 @@ class PixAccessibilityService : AccessibilityService() {
     private fun stopDrawing() {
         running = false
         paused = false
+        guardMode = false
+        stopAfterCurrentCell = false
         cancelNext()
         currentCell = 0
         skippedCells = 0
@@ -624,6 +678,7 @@ class PixAccessibilityService : AccessibilityService() {
             Intent(TemplateOverlayService.ACTION_AUTOMATION_STATUS)
                 .setPackage(packageName)
                 .putExtra(TemplateOverlayService.EXTRA_AUTOMATION_STATUS, message)
+                .putExtra(TemplateOverlayService.EXTRA_GUARD_ACTIVE, guardMode)
         )
         handler.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
     }
@@ -631,6 +686,7 @@ class PixAccessibilityService : AccessibilityService() {
     companion object {
         const val ACTION_START_DRAW = "app.pix.automation.START_DRAW"
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
+        const val ACTION_TOGGLE_GUARD = "app.pix.automation.TOGGLE_GUARD"
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
         const val PROGRESS_CELL = "current_cell"
@@ -638,10 +694,11 @@ class PixAccessibilityService : AccessibilityService() {
         const val PROGRESS_TARGET_HEX = "pending_target_hex"
 
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
-        private const val GUIDE_HIDE_DELAY_MS = 100L
-        private const val UI_SETTLE_MS = 260L
-        private const val TAP_DURATION_MS = 75L
-        private const val PLACE_BUTTON_POLL_INTERVAL_MS = 1_200L
+        private const val GUIDE_HIDE_DELAY_MS = 80L
+        private const val UI_SETTLE_MS = 180L
+        private const val TAP_DURATION_MS = 65L
+        private const val PLACE_BUTTON_POLL_INTERVAL_MS = 1_000L
+        private const val GUARD_CYCLE_DELAY_MS = 250L
         private const val MAX_PLACE_BUTTON_POLLS = 120
         private const val MAX_SCREENSHOT_RETRIES = 5
         private const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
