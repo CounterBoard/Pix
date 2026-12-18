@@ -48,7 +48,6 @@ class PixAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ACTION_START_DRAW -> startDrawing()
-                ACTION_PAUSE_DRAW -> pauseDrawing("Пауза")
                 ACTION_STOP_DRAW -> stopDrawing()
             }
         }
@@ -58,7 +57,6 @@ class PixAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         val filter = IntentFilter().apply {
             addAction(ACTION_START_DRAW)
-            addAction(ACTION_PAUSE_DRAW)
             addAction(ACTION_STOP_DRAW)
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -632,7 +630,6 @@ class PixAccessibilityService : AccessibilityService() {
 
     companion object {
         const val ACTION_START_DRAW = "app.pix.automation.START_DRAW"
-        const val ACTION_PAUSE_DRAW = "app.pix.automation.PAUSE_DRAW"
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
