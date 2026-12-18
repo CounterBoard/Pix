@@ -28,15 +28,15 @@ No live screen preview or manual two-point calibration screen is part of the wor
 
 ## Screenshot-derived Pixel Battle UI profile
 
-The tap map is based on the supplied 709×1779 screenshots:
+The tap map is based on the supplied 709×1536 screenshots:
 
 - ЦВЕТ button: reference point (111, 1294).
 - Palette close X: (646, 1037).
 - ПОСТАВИТЬ: (591, 1294).
 - Palette: exact 4×4 swatch arrangement in PaletteGrid.rows; swatch centers are mapped from the screenshot.
-- Board tap area: only the central play area, reference bounds x=90..708, y=366..1233.
+- Board tap area: only the central play area, reference bounds x=90..708, y=366..1233, excluding the lower-left coordinate / zoom HUD at x=22..338, y=1154..1212.
 
-The left-side tools, upper mini-app header, online counter, bottom controls/navigation, and Android navigation region are excluded from board taps. Pix checks that the ЦВЕТ and red ПОСТАВИТЬ controls are visible before proceeding, verifies the expected 4×4 palette before choosing a swatch, and pauses rather than guessing when the screenshot does not match the profile.
+The left-side tools, upper mini-app header, online counter, lower-left x/y/zoom HUD, bottom controls/navigation, and Android navigation region are excluded from board taps. Pix checks that the ЦВЕТ and red ПОСТАВИТЬ controls are visible before proceeding, verifies the expected 4×4 palette before choosing a swatch, and pauses rather than guessing when the screenshot does not match the profile.
 
 All screenshot coordinates are scaled from the reference image to the captured display dimensions. A layout change in the mini-app intentionally stops automation until the profile is updated.
 
