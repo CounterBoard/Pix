@@ -226,7 +226,7 @@ object PixelDrawOrderStore {
                 val fingerprint = input.readInt()
                 val count = input.readInt()
                 if (width != expectedWidth || height != expectedHeight ||
-                    count != width.toLong() * height.toLong()
+                    count.toLong() != width.toLong() * height.toLong()
                 ) return null
 
                 val indices = IntArray(count) { input.readInt() }
