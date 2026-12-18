@@ -9,7 +9,10 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.max
 import kotlin.math.min
 
 class CalibrationPreviewView @JvmOverloads constructor(
@@ -24,16 +27,41 @@ class CalibrationPreviewView @JvmOverloads constructor(
     private val markerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
+    private val baseRect = RectF()
     private val imageRect = RectF()
     private var bitmap: Bitmap? = null
     private var firstPoint: PointF? = null
     private var secondPoint: PointF? = null
     private var pointListener: ((Int, PointF) -> Unit)? = null
+    private var viewScale = 1f
+    private var offsetX = 0f
+    private var offsetY = 0f
+    private var lastTouchX = 0f
+    private var lastTouchY = 0f
+    private var moved = false
+    private var multiTouch = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val previous = viewScale
+                viewScale = (viewScale * detector.scaleFactor).coerceIn(1f, 16f)
+                val factor = viewScale / previous
+                offsetX = detector.focusX - (detector.focusX - offsetX) * factor
+                offsetY = detector.focusY - (detector.focusY - offsetY) * factor
+                clampOffsets()
+                invalidate()
+                return true
+            }
+        }
+    )
 
     init {
         setBackgroundColor(Color.rgb(25, 29, 46))
         isClickable = true
-        contentDescription = "Предпросмотр карты. Коснитесь центра первой, затем последней ячейки шаблона."
+        contentDescription = "Предпросмотр карты. Увеличьте двумя пальцами и коснитесь центра первой, затем последней ячейки шаблона."
     }
 
     fun setFrame(frame: Bitmap) {
@@ -44,6 +72,7 @@ class CalibrationPreviewView @JvmOverloads constructor(
         if (dimensionsChanged) {
             firstPoint = null
             secondPoint = null
+            resetZoom()
         }
         invalidate()
     }
@@ -69,6 +98,13 @@ class CalibrationPreviewView @JvmOverloads constructor(
         return frame.width to frame.height
     }
 
+    fun resetZoom() {
+        viewScale = 1f
+        offsetX = 0f
+        offsetY = 0f
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val frame = bitmap ?: run {
@@ -76,12 +112,22 @@ class CalibrationPreviewView @JvmOverloads constructor(
             return
         }
 
-        val scale = min(width.toFloat() / frame.width, height.toFloat() / frame.height)
-        val drawWidth = frame.width * scale
-        val drawHeight = frame.height * scale
+        val fitScale = min(width.toFloat() / frame.width, height.toFloat() / frame.height)
+        val drawWidth = frame.width * fitScale
+        val drawHeight = frame.height * fitScale
         val left = (width - drawWidth) / 2f
         val top = (height - drawHeight) / 2f
-        imageRect.set(left, top, left + drawWidth, top + drawHeight)
+        baseRect.set(left, top, left + drawWidth, top + drawHeight)
+
+        imageRect.set(
+            baseRect.left * viewScale + offsetX,
+            baseRect.top * viewScale + offsetY,
+            baseRect.right * viewScale + offsetX,
+            baseRect.bottom * viewScale + offsetY
+        )
+
+        canvas.save()
+        canvas.clipRect(0, 0, width, height)
         canvas.drawBitmap(frame, null, imageRect, imagePaint)
 
         firstPoint?.let {
@@ -90,6 +136,7 @@ class CalibrationPreviewView @JvmOverloads constructor(
         secondPoint?.let {
             drawMarker(canvas, it, Color.rgb(250, 204, 21), "2")
         }
+        canvas.restore()
 
         if (firstPoint == null) {
             drawHint(canvas, "Точка 1: верхняя левая ячейка")
@@ -99,13 +146,65 @@ class CalibrationPreviewView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked != MotionEvent.ACTION_UP) return true
-        val frame = bitmap ?: return true
-        if (!imageRect.contains(event.x, event.y)) return true
+        scaleDetector.onTouchEvent(event)
 
-        val imageX = ((event.x - imageRect.left) / imageRect.width() * frame.width)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastTouchX = event.x
+                lastTouchY = event.y
+                moved = false
+                multiTouch = false
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                multiTouch = true
+                moved = true
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount > 1) {
+                    multiTouch = true
+                    moved = true
+                } else if (viewScale > 1f && !scaleDetector.isInProgress) {
+                    val dx = event.x - lastTouchX
+                    val dy = event.y - lastTouchY
+                    if (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop) {
+                        moved = true
+                    }
+                    if (moved) {
+                        offsetX += dx
+                        offsetY += dy
+                        clampOffsets()
+                        invalidate()
+                    }
+                }
+                lastTouchX = event.x
+                lastTouchY = event.y
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                if (!moved && !multiTouch && !scaleDetector.isInProgress) {
+                    handleTap(event.x, event.y)
+                }
+                performClick()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> return true
+        }
+        return true
+    }
+
+    private fun handleTap(touchX: Float, touchY: Float) {
+        val frame = bitmap ?: return
+        if (!imageRect.contains(touchX, touchY)) return
+
+        val imageX = ((touchX - imageRect.left) / imageRect.width() * frame.width)
             .coerceIn(0f, frame.width - 1f)
-        val imageY = ((event.y - imageRect.top) / imageRect.height() * frame.height)
+        val imageY = ((touchY - imageRect.top) / imageRect.height() * frame.height)
             .coerceIn(0f, frame.height - 1f)
         val point = PointF(imageX, imageY)
 
@@ -126,8 +225,25 @@ class CalibrationPreviewView @JvmOverloads constructor(
         }
         pointListener?.invoke(number, point)
         invalidate()
-        performClick()
-        return true
+    }
+
+    private fun clampOffsets() {
+        if (baseRect.isEmpty) return
+        val scaledLeft = baseRect.left * viewScale
+        val scaledTop = baseRect.top * viewScale
+        val scaledRight = baseRect.right * viewScale
+        val scaledBottom = baseRect.bottom * viewScale
+
+        offsetX = if (scaledRight - scaledLeft <= width) {
+            (width - (scaledRight - scaledLeft)) / 2f - scaledLeft
+        } else {
+            offsetX.coerceIn(width - scaledRight, -scaledLeft)
+        }
+        offsetY = if (scaledBottom - scaledTop <= height) {
+            (height - (scaledBottom - scaledTop)) / 2f - scaledTop
+        } else {
+            offsetY.coerceIn(height - scaledBottom, -scaledTop)
+        }
     }
 
     override fun performClick(): Boolean {
