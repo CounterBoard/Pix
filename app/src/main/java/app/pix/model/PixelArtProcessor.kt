@@ -13,7 +13,9 @@ import kotlin.math.roundToInt
 data class PixelArt(
     val bitmap: Bitmap,
     val gridWidth: Int,
-    val gridHeight: Int
+    val gridHeight: Int,
+    val drawOrder: IntArray,
+    val drawOrderFingerprint: Int
 ) {
     fun targetPaletteHex(cellX: Int, cellY: Int): String {
         require(cellX in 0 until gridWidth && cellY in 0 until gridHeight)
@@ -40,12 +42,14 @@ object PixelArtProcessor {
         }
 
         val logical = Bitmap.createBitmap(gridWidth, gridHeight, Bitmap.Config.ARGB_8888)
+        val paletteHexByCell = Array(gridWidth * gridHeight) { "" }
         try {
             for (row in 0 until gridHeight) {
                 for (column in 0 until gridWidth) {
                     val paletteHex = averageSourceCellColor(
                         source, gridWidth, gridHeight, column, row
                     )
+                    paletteHexByCell[row * gridWidth + column] = paletteHex
                     logical.setPixel(column, row, Color.parseColor(paletteHex))
                 }
             }
@@ -59,7 +63,11 @@ object PixelArtProcessor {
             } else {
                 Bitmap.createScaledBitmap(logical, source.width, source.height, false)
             }
-            return PixelArt(fullResolution, gridWidth, gridHeight)
+            // The route is calculated from the quantized grid while the image
+            // is being prepared, then saved alongside the bitmap for automation.
+            val drawOrder = PixelDrawOrder.create(gridWidth, gridHeight, paletteHexByCell)
+            val fingerprint = PixelDrawOrder.fingerprint(gridWidth, gridHeight, paletteHexByCell)
+            return PixelArt(fullResolution, gridWidth, gridHeight, drawOrder, fingerprint)
         } finally {
             logical.recycle()
         }
