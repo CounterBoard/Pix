@@ -443,7 +443,13 @@ class PixAccessibilityService : AccessibilityService() {
                             if (bitmap == null) {
                                 pauseDrawing("Не удалось прочитать экран Pixel Battle.")
                             } else {
-                                callback(bitmap)
+                                try {
+                                    callback(bitmap)
+                                } catch (error: Exception) {
+                                    // Never let an unexpected processing exception silently
+                                    // terminate the accessibility service after the overlay blink.
+                                    pauseDrawing("Pix остановил запуск из-за ошибки обработки кадра: ${error.message ?: error.javaClass.simpleName}")
+                                }
                             }
                         }
 
