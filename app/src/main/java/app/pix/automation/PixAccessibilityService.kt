@@ -19,6 +19,9 @@ import app.pix.model.BoardCellKey
 import app.pix.model.BoardColorRecognition
 import app.pix.model.PaletteRecognition
 import app.pix.model.PixelArtProcessor
+import app.pix.model.PixelDrawOrder
+import app.pix.model.PixelDrawOrderStore
+import app.pix.model.PixelPalette
 import app.pix.overlay.TemplateOverlayService
 import java.util.concurrent.Executor
 
@@ -40,6 +43,9 @@ class PixAccessibilityService : AccessibilityService() {
     private var guardPassActive = false
     private val guardMismatchCells = java.util.ArrayDeque<Int>()
     private var targetHexByCell: Array<String>? = null
+    // currentCell is a position in this precomputed route, not a row-major index.
+    private var drawOrder = IntArray(0)
+    private var drawOrderFingerprint = 0
     private var gridWidth = 0
     private var gridHeight = 0
     private var guideX = 0
@@ -151,19 +157,50 @@ class PixAccessibilityService : AccessibilityService() {
         }
         templateBitmap?.recycle()
         templateBitmap = bitmap
-        targetHexByCell = if (guardMode) {
-            buildTargetColors(bitmap)
+
+        // Read one center pixel from each already-quantized template cell.
+        // The palette bitmap contains exact swatch colors, so this is faster
+        // than averaging each cell again and also supplies the route checksum.
+        val templateColors = readTemplatePalette(bitmap)
+        drawOrderFingerprint = PixelDrawOrder.fingerprint(gridWidth, gridHeight, templateColors)
+        val routeFile = java.io.File(filesDir, DRAW_ORDER_FILE_NAME)
+        val savedOrder = PixelDrawOrderStore.read(routeFile, gridWidth, gridHeight)
+        drawOrder = if (savedOrder != null &&
+            savedOrder.fingerprint == drawOrderFingerprint &&
+            PixelDrawOrder.isValid(savedOrder.indices, gridWidth * gridHeight)
+        ) {
+            savedOrder.indices
         } else {
-            null
+            PixelDrawOrder.create(gridWidth, gridHeight, templateColors).also { order ->
+                PixelDrawOrderStore.write(
+                    routeFile, gridWidth, gridHeight, drawOrderFingerprint, order
+                )
+            }
         }
+        targetHexByCell = templateColors
         guardPassActive = false
         guardMismatchCells.clear()
 
         val progress = getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE)
-        currentCell = progress.getInt(PROGRESS_CELL, 0).coerceIn(0, gridWidth * gridHeight)
-        currentPhase = CellPhase.from(progress.getInt(PROGRESS_PHASE, CellPhase.CHECK_CELL.value))
+        val savedFingerprint = progress.getInt(PROGRESS_ORDER_FINGERPRINT, Int.MIN_VALUE)
+        if (savedFingerprint != drawOrderFingerprint) {
+            // Progress from the previous row-major algorithm (or another art)
+            // cannot be reused with this route.
+            currentCell = 0
+            currentPhase = CellPhase.CHECK_CELL
+            pendingTargetHex = null
+            progress.edit()
+                .putInt(PROGRESS_CELL, 0)
+                .putInt(PROGRESS_PHASE, CellPhase.CHECK_CELL.value)
+                .putInt(PROGRESS_ORDER_FINGERPRINT, drawOrderFingerprint)
+                .remove(PROGRESS_TARGET_HEX)
+                .apply()
+        } else {
+            currentCell = progress.getInt(PROGRESS_CELL, 0).coerceIn(0, gridWidth * gridHeight)
+            currentPhase = CellPhase.from(progress.getInt(PROGRESS_PHASE, CellPhase.CHECK_CELL.value))
+            pendingTargetHex = progress.getString(PROGRESS_TARGET_HEX, null)
+        }
         if (currentCell == 0) skippedCells = 0
-        pendingTargetHex = progress.getString(PROGRESS_TARGET_HEX, null)
         if (currentPhase != CellPhase.CHECK_CELL && pendingTargetHex.isNullOrBlank()) {
             currentPhase = CellPhase.CHECK_CELL
         }
@@ -242,8 +279,12 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
 
-        val cellX = currentCell % gridWidth
-        val cellY = currentCell / gridWidth
+        val flatCellIndex = drawOrder.getOrNull(currentCell) ?: run {
+            pauseDrawing("Не удалось прочитать маршрут пикселизации.")
+            return
+        }
+        val cellX = flatCellIndex % gridWidth
+        val cellY = flatCellIndex / gridWidth
         captureWithGuideHidden { screen ->
             if (!running || paused) {
                 screen.recycle()
@@ -536,27 +577,23 @@ class PixAccessibilityService : AccessibilityService() {
         }.also { handler.post(it) }
     }
 
-    private fun buildTargetColors(bitmap: Bitmap): Array<String> =
-        Array(gridWidth * gridHeight) { index ->
-            PixelArtProcessor.averageCellColor(
-                bitmap,
-                gridWidth,
-                gridHeight,
-                index % gridWidth,
-                index / gridWidth
-            )
+    private fun readTemplatePalette(bitmap: Bitmap): Array<String> {
+        val paletteByArgb = PixelPalette.colors.associate { it.color to it.hex }
+        return Array(gridWidth * gridHeight) { index ->
+            val cellX = index % gridWidth
+            val cellY = index / gridWidth
+            val x = ((cellX + 0.5) * bitmap.width / gridWidth)
+                .toInt().coerceIn(0, bitmap.width - 1)
+            val y = ((cellY + 0.5) * bitmap.height / gridHeight)
+                .toInt().coerceIn(0, bitmap.height - 1)
+            val color = bitmap.getPixel(x, y)
+            paletteByArgb[color] ?: PixelPalette.nearest(color).hex
         }
-
-    private fun prepareTargetColors(bitmap: Bitmap) {
-        if (targetHexByCell == null) targetHexByCell = buildTargetColors(bitmap)
     }
 
     private fun targetColorForCell(cellX: Int, cellY: Int): String? {
-        val cached = targetHexByCell
         val index = cellY * gridWidth + cellX
-        if (cached != null && index in cached.indices) return cached[index]
-        val bitmap = templateBitmap ?: return null
-        return PixelArtProcessor.averageCellColor(bitmap, gridWidth, gridHeight, cellX, cellY)
+        return targetHexByCell?.getOrNull(index)
     }
 
     private fun scanGuardPass() {
@@ -588,7 +625,8 @@ class PixAccessibilityService : AccessibilityService() {
             var blocked = 0
             var problem: String? = null
             val total = gridWidth * gridHeight
-            for (index in 0 until total) {
+            for (position in 0 until total) {
+                val index = drawOrder[position]
                 val cellX = index % gridWidth
                 val cellY = index / gridWidth
                 val point = cellCenter(cellX, cellY)
@@ -619,7 +657,7 @@ class PixAccessibilityService : AccessibilityService() {
 
                 val target = targetColorForCell(cellX, cellY)
                 if (!current.equals(target, ignoreCase = true)) {
-                    guardMismatchCells.addLast(index)
+                    guardMismatchCells.addLast(position)
                 }
             }
             screen.recycle()
@@ -814,6 +852,7 @@ class PixAccessibilityService : AccessibilityService() {
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
             .putInt(PROGRESS_CELL, 0)
             .putInt(PROGRESS_PHASE, CellPhase.CHECK_CELL.value)
+            .putInt(PROGRESS_ORDER_FINGERPRINT, drawOrderFingerprint)
             .remove(PROGRESS_TARGET_HEX)
             .apply()
         toast("Расстановка остановлена. Прогресс сброшен.")
@@ -823,6 +862,7 @@ class PixAccessibilityService : AccessibilityService() {
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
             .putInt(PROGRESS_CELL, currentCell)
             .putInt(PROGRESS_PHASE, currentPhase.value)
+            .putInt(PROGRESS_ORDER_FINGERPRINT, drawOrderFingerprint)
             .putString(PROGRESS_TARGET_HEX, pendingTargetHex)
             .apply()
     }
@@ -859,8 +899,10 @@ class PixAccessibilityService : AccessibilityService() {
         const val PROGRESS_CELL = "current_cell"
         const val PROGRESS_PHASE = "current_phase"
         const val PROGRESS_TARGET_HEX = "pending_target_hex"
+        const val PROGRESS_ORDER_FINGERPRINT = "draw_order_fingerprint"
 
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
+        private const val DRAW_ORDER_FILE_NAME = "pixel-template.order"
         private const val GUIDE_HIDE_DELAY_MS = 80L
         private const val UI_SETTLE_MS = 180L
         private const val TAP_DURATION_MS = 65L
