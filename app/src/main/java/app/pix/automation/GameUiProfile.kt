@@ -1,33 +1,35 @@
 package app.pix.automation
 
 import android.graphics.Bitmap
-import android.graphics.RectF
 import app.pix.model.PaletteGrid
 import app.pix.model.RgbSample
 
 /**
- * Coordinate profile read from the two supplied 709×1779 Pixel Battle screenshots.
- *
- * Coordinates are scaled to the current display dimensions. Only board cells in
- * the central play area are tappable; all game controls, Telegram chrome,
- * left-side tools, online counter, bottom controls, and system navigation are
- * explicitly excluded from board taps.
+ * Coordinate profile read from the two supplied 709×1536 Pixel Battle screenshots.
+ * Coordinates are scaled to the current display dimensions.
  */
 object GameUiProfile {
     const val REFERENCE_WIDTH = 709f
-    const val REFERENCE_HEIGHT = 1779f
+    const val REFERENCE_HEIGHT = 1536f
 
+    // Central game canvas only. The Telegram header, left tools, online counter,
+    // coordinate HUD, bottom action controls, app tabs and Android navigation
+    // are intentionally not treated as board cells.
     private const val BOARD_LEFT = 90f
     private const val BOARD_TOP = 366f
     private const val BOARD_RIGHT = 708f
     private const val BOARD_BOTTOM = 1233f
 
+    // The x/y/zoom HUD shown at the lower-left of the canvas.
+    private const val HUD_LEFT = 22f
+    private const val HUD_TOP = 1154f
+    private const val HUD_RIGHT = 338f
+    private const val HUD_BOTTOM = 1212f
+
     private const val COLOR_BUTTON_X = 111f
     private const val COLOR_BUTTON_Y = 1294f
-
     private const val PLACE_BUTTON_X = 591f
     private const val PLACE_BUTTON_Y = 1294f
-
     private const val PALETTE_CLOSE_X = 646f
     private const val PALETTE_CLOSE_Y = 1037f
 
@@ -84,9 +86,14 @@ object GameUiProfile {
     }
 
     fun isSafeBoardTap(point: ScreenPoint, size: ScreenSize): Boolean {
+        if (size.width <= 0 || size.height <= 0) return false
         val refX = point.x / size.width * REFERENCE_WIDTH
         val refY = point.y / size.height * REFERENCE_HEIGHT
-        return refX in BOARD_LEFT..BOARD_RIGHT && refY in BOARD_TOP..BOARD_BOTTOM
+        val inBoard = refX in BOARD_LEFT..BOARD_RIGHT &&
+            refY in BOARD_TOP..BOARD_BOTTOM
+        val inCoordinateHud = refX in HUD_LEFT..HUD_RIGHT &&
+            refY in HUD_TOP..HUD_BOTTOM
+        return inBoard && !inCoordinateHud
     }
 
     fun paletteOpen(bitmap: Bitmap): Boolean {
@@ -104,9 +111,8 @@ object GameUiProfile {
                 val sample = sample(bitmap, point) ?: continue
                 val expectedHex = PaletteGrid.colorAt(row, column) ?: continue
                 val expected = RgbSample.fromHex(expectedHex)
-                val distance = colorDistance(sample, expected)
+                if (colorDistance(sample, expected) <= SWATCH_COLOR_TOLERANCE) matches++
                 samples++
-                if (distance <= SWATCH_COLOR_TOLERANCE) matches++
             }
         }
 
@@ -114,12 +120,24 @@ object GameUiProfile {
     }
 
     fun colorButtonVisible(bitmap: Bitmap): Boolean {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return false
         val size = ScreenSize(bitmap.width, bitmap.height)
-        val rect = RectF(
-            scaleX(18f, size), scaleY(1256f, size),
-            scaleX(204f, size), scaleY(1332f, size)
-        )
-        return brightBorderCoverage(bitmap, rect) >= BUTTON_BORDER_COVERAGE
+        // The supplied ЦВЕТ button has a long, bright horizontal upper border.
+        // Checking that line is more robust than sampling its skewed lower edge.
+        val y = scaleY(COLOR_BUTTON_BORDER_Y, size).toInt().coerceIn(0, bitmap.height - 1)
+        val left = scaleX(COLOR_BUTTON_BORDER_LEFT, size).toInt().coerceIn(0, bitmap.width - 1)
+        val right = scaleX(COLOR_BUTTON_BORDER_RIGHT, size).toInt().coerceIn(0, bitmap.width - 1)
+        val samples = 17
+        var white = 0
+        for (index in 0 until samples) {
+            val x = left + ((right - left) * index / (samples - 1))
+            val color = bitmap.getPixel(x, y)
+            if (android.graphics.Color.red(color) > 220 &&
+                android.graphics.Color.green(color) > 220 &&
+                android.graphics.Color.blue(color) > 220
+            ) white++
+        }
+        return white.toDouble() / samples >= BUTTON_BORDER_COVERAGE
     }
 
     fun placeButtonVisible(bitmap: Bitmap): Boolean {
@@ -159,31 +177,11 @@ object GameUiProfile {
         return kotlin.math.sqrt(0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db)
     }
 
-    private fun brightBorderCoverage(bitmap: Bitmap, rect: RectF): Double {
-        val left = rect.left.toInt().coerceIn(0, bitmap.width - 1)
-        val right = rect.right.toInt().coerceIn(0, bitmap.width - 1)
-        val top = rect.top.toInt().coerceIn(0, bitmap.height - 1)
-        val bottom = rect.bottom.toInt().coerceIn(0, bitmap.height - 1)
-        val points = ArrayList<Pair<Int, Int>>()
-        for (step in 0..8) {
-            val fx = step / 8f
-            val x = (left + (right - left) * fx).toInt()
-            val y = (top + (bottom - top) * fx).toInt()
-            points += x to top
-            points += x to bottom
-            points += left to y
-            points += right to y
-        }
-        val matches = points.count { (x, y) ->
-            val color = bitmap.getPixel(x, y)
-            android.graphics.Color.red(color) > 180 &&
-                android.graphics.Color.green(color) > 180 &&
-                android.graphics.Color.blue(color) > 180
-        }
-        return matches.toDouble() / points.size
-    }
+    private const val COLOR_BUTTON_BORDER_Y = 1257f
+    private const val COLOR_BUTTON_BORDER_LEFT = 30f
+    private const val COLOR_BUTTON_BORDER_RIGHT = 190f
 
     private const val SWATCH_COLOR_TOLERANCE = 48.0
     private const val MIN_SWATCH_MATCHES = 12
-    private const val BUTTON_BORDER_COVERAGE = 0.42
+    private const val BUTTON_BORDER_COVERAGE = 0.75
 }
