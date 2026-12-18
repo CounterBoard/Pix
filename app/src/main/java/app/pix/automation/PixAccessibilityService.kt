@@ -382,7 +382,44 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun tapPlace(size: GameUiProfile.ScreenSize) {
         tap(GameUiProfile.placeButton(size)) {
-            finishCellAndScheduleNext()
+            // The game can keep the button disabled for longer than five seconds.
+            // Advance only after the button visibly leaves its busy state and
+            // returns to the active #E50914 color.
+            waitForPlaceButtonReady(observedBusy = false, polls = 0)
+        }
+    }
+
+    private fun waitForPlaceButtonReady(observedBusy: Boolean, polls: Int) {
+        if (!running || paused) return
+        if (polls >= MAX_PLACE_BUTTON_POLLS) {
+            pauseDrawing("Кнопка «ПОСТАВИТЬ» не вернулась к активному цвету #E50914. Проверьте Pixel Battle и нажмите ▶ для повтора.")
+            return
+        }
+
+        captureWithGuideHidden { screen ->
+            val isReady = GameUiProfile.placeButtonReady(screen)
+            val colorInfo = if (polls % 5 == 0) GameUiProfile.diagnostics(screen) else null
+            screen.recycle()
+
+            when {
+                !isReady -> {
+                    if (polls % 5 == 0) toast("Pixel Battle обрабатывает пиксель. Жду кнопку «ПОСТАВИТЬ»…")
+                    handler.postDelayed({
+                        waitForPlaceButtonReady(observedBusy = true, polls = polls + 1)
+                    }, PLACE_BUTTON_POLL_INTERVAL_MS)
+                }
+                observedBusy -> {
+                    toast("Кнопка «ПОСТАВИТЬ» снова активна. Перехожу к следующему пикселю.")
+                    finishCellAndScheduleNext()
+                }
+                else -> {
+                    // A very fast response may complete between two captures.
+                    // Require observing the busy state to avoid double placing.
+                    handler.postDelayed({
+                        waitForPlaceButtonReady(observedBusy = false, polls = polls + 1)
+                    }, PLACE_BUTTON_POLL_INTERVAL_MS)
+                }
+            }
         }
     }
 
@@ -417,7 +454,7 @@ class PixAccessibilityService : AccessibilityService() {
         nextCellRunnable = Runnable {
             nextCellRunnable = null
             processNextCell()
-        }.also { handler.postDelayed(it, PIXEL_INTERVAL_MS) }
+        }.also { handler.post(it) }
     }
 
     private fun captureWithGuideHidden(callback: (Bitmap) -> Unit) {
@@ -609,7 +646,8 @@ class PixAccessibilityService : AccessibilityService() {
         private const val GUIDE_HIDE_DELAY_MS = 100L
         private const val UI_SETTLE_MS = 260L
         private const val TAP_DURATION_MS = 75L
-        private const val PIXEL_INTERVAL_MS = 5_000L
+        private const val PLACE_BUTTON_POLL_INTERVAL_MS = 1_200L
+        private const val MAX_PLACE_BUTTON_POLLS = 120
         private const val MAX_SCREENSHOT_RETRIES = 5
         private const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
     }
