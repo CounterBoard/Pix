@@ -26,6 +26,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import app.pix.automation.GameUiProfile
 import app.pix.automation.PixAccessibilityService
 import kotlin.math.max
 import kotlin.math.min
@@ -134,14 +135,13 @@ class TemplateOverlayService : Service() {
         guideBitmap = bitmap
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val metrics = resources.displayMetrics
-        val maxWidth = (metrics.widthPixels * INITIAL_WIDTH_FACTOR).toInt()
-        val maxHeight = (metrics.heightPixels * INITIAL_HEIGHT_FACTOR).toInt()
-        var width = maxWidth
-        var height = (width.toDouble() * bitmap.height / bitmap.width).toInt().coerceAtLeast(dp(80))
-        if (height > maxHeight) {
-            height = maxHeight
-            width = (height.toDouble() * bitmap.width / bitmap.height).toInt().coerceAtLeast(dp(80))
-        }
+        val initialRect = GameUiProfile.initialGuideRect(
+            bitmap.width,
+            bitmap.height,
+            GameUiProfile.ScreenSize(metrics.widthPixels, metrics.heightPixels)
+        )
+        val width = initialRect.width
+        val height = initialRect.height
 
         val image = TemplateGuideView(this, bitmap, gridWidth, gridHeight).apply {
             alpha = guideAlpha
@@ -156,8 +156,8 @@ class TemplateOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = max(0, (metrics.widthPixels - width) / 2)
-            y = max(dp(120), (metrics.heightPixels - height) / 2)
+            x = initialRect.left
+            y = initialRect.top
         }
 
         val controls = createControlBar()
@@ -340,7 +340,7 @@ class TemplateOverlayService : Service() {
 
     private fun control(text: String, description: String) = TextView(this).apply {
         this.text = text
-        textSize = 17f
+        textSize = 15f
         gravity = Gravity.CENTER
         setTextColor(Color.WHITE)
         contentDescription = description
@@ -351,7 +351,7 @@ class TemplateOverlayService : Service() {
         isClickable = true
     }
 
-    private fun buttonParams() = LinearLayout.LayoutParams(dp(30), dp(34)).apply {
+    private fun buttonParams() = LinearLayout.LayoutParams(dp(26), dp(32)).apply {
         marginStart = dp(2)
         marginEnd = dp(2)
     }
