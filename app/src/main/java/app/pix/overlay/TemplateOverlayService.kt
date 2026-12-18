@@ -45,6 +45,8 @@ class TemplateOverlayService : Service() {
     private var lockButton: TextView? = null
     private var opacityButton: TextView? = null
     private var automationStatus: TextView? = null
+    private var automationButton: TextView? = null
+    private var automationActive = false
     private var guideTemporarilyHidden = false
 
     private val guideVisibilityReceiver = object : BroadcastReceiver() {
@@ -63,18 +65,13 @@ class TemplateOverlayService : Service() {
                 ACTION_AUTOMATION_STATUS -> {
                     val message = intent.getStringExtra(EXTRA_AUTOMATION_STATUS).orEmpty()
                     automationStatus?.contentDescription = message
-                    val captureCode = Regex("код (\\d+)").find(message)?.groupValues?.getOrNull(1)
-                    automationStatus?.text = when {
-                        captureCode != null -> "Захват: #$captureCode"
-                        message.startsWith("Pix остановил") -> "Ошибка Pix"
-                        message.startsWith("Не распознан") -> "Нет игры"
-                        message.startsWith("Готово") -> "Готово"
-                        else -> message
-                    }
-                    val isError = message.contains("ошиб", ignoreCase = true) ||
-                        message.contains("не разрешил", ignoreCase = true) ||
-                        message.contains("не распознан", ignoreCase = true) ||
-                        message.contains("отклонил", ignoreCase = true)
+                    val errorCode = errorCodeFor(message)
+                    val isError = errorCode != null
+                    if (isError || message.startsWith("Готово") ||
+                        message.startsWith("Расстановка остановлена") || message == "Пауза"
+                    ) automationActive = false
+                    updateAutomationButton()
+                    automationStatus?.text = if (errorCode != null) "E$errorCode · $message" else message
                     automationStatus?.setTextColor(
                         if (isError) 0xFFEF4444.toInt() else 0xFF22C55E.toInt()
                     )
@@ -185,7 +182,7 @@ class TemplateOverlayService : Service() {
 
         val controls = createControlBar()
         val controlsWindow = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(240)),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -222,75 +219,93 @@ class TemplateOverlayService : Service() {
 
     private fun createControlBar(): LinearLayout {
         val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(5), dp(5), dp(5), dp(5))
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(7), dp(7), dp(7), dp(7))
             background = GradientDrawable().apply {
                 setColor(0xF20E1022.toInt())
                 setStroke(dp(1), 0xFF9CA3AF.toInt())
                 cornerRadius = dp(12).toFloat()
             }
         }
-
-        val dragHandle = control("⠿", "Переместить панель и шаблон").apply {
+        val controlsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        controlsRow.addView(control("⠿", "Переместить панель и шаблон").apply {
             setOnTouchListener(DragListener { dx, dy -> moveOverlay(dx, dy) })
-        }
-        bar.addView(dragHandle, buttonParams())
-
-        val shrink = control("−", "Уменьшить изображение").apply {
+        }, buttonParams())
+        controlsRow.addView(control("−", "Уменьшить изображение").apply {
             setOnClickListener { resizeGuide(SCALE_STEP_DOWN) }
-        }
-        bar.addView(shrink, buttonParams())
-
-        val enlarge = control("+", "Увеличить изображение").apply {
+        }, buttonParams())
+        controlsRow.addView(control("+", "Увеличить изображение").apply {
             setOnClickListener { resizeGuide(SCALE_STEP_UP) }
-        }
-        bar.addView(enlarge, buttonParams())
-
+        }, buttonParams())
         lockButton = control("🔓", "Зафиксировать или освободить шаблон").apply {
             setOnClickListener { toggleLock() }
         }
-        bar.addView(lockButton, buttonParams())
-
+        controlsRow.addView(lockButton, buttonParams())
         opacityButton = control("◐", "Изменить прозрачность").apply {
             setOnClickListener { cycleOpacity() }
         }
-        bar.addView(opacityButton, buttonParams())
-
-        bar.addView(control("▶", "Начать рисование").apply {
+        controlsRow.addView(opacityButton, buttonParams())
+        automationButton = control("▶", "Начать рисование").apply {
             setTextColor(0xFF22C55E.toInt())
-            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_START_DRAW) }
-        }, buttonParams())
-
-        bar.addView(control("Ⅱ", "Пауза").apply {
-            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_PAUSE_DRAW) }
-        }, buttonParams())
-
-        bar.addView(control("■", "Остановить рисование").apply {
-            setTextColor(0xFFEF4444.toInt())
-            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_STOP_DRAW) }
-        }, buttonParams())
+            setOnClickListener {
+                automationActive = !automationActive
+                updateAutomationButton()
+                sendAutomationCommand(
+                    if (automationActive) PixAccessibilityService.ACTION_START_DRAW
+                    else PixAccessibilityService.ACTION_STOP_DRAW
+                )
+            }
+        }
+        controlsRow.addView(automationButton, buttonParams())
+        bar.addView(controlsRow)
 
         automationStatus = TextView(this).apply {
             text = "Готов"
-            textSize = 10f
-            maxLines = 1
+            textSize = 12f
+            maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(0xFF22C55E.toInt())
             gravity = Gravity.CENTER_VERTICAL
             contentDescription = "Состояние Pix"
+            setPadding(dp(5), dp(5), dp(5), dp(3))
             setOnClickListener {
                 val fullMessage = contentDescription?.toString().orEmpty()
-                if (fullMessage.isNotBlank()) {
-                    Toast.makeText(this@TemplateOverlayService, fullMessage, Toast.LENGTH_LONG).show()
-                }
+                if (fullMessage.isNotBlank()) Toast.makeText(this@TemplateOverlayService, fullMessage, Toast.LENGTH_LONG).show()
             }
         }
-        bar.addView(automationStatus, LinearLayout.LayoutParams(dp(92), dp(32)).apply {
-            marginStart = dp(4)
-        })
-
+        bar.addView(automationStatus, LinearLayout.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(3) })
         return bar
+    }
+
+    private fun updateAutomationButton() {
+        automationButton?.text = if (automationActive) "■" else "▶"
+        automationButton?.contentDescription = if (automationActive) "Остановить рисование" else "Начать рисование"
+        automationButton?.setTextColor(if (automationActive) 0xFFEF4444.toInt() else 0xFF22C55E.toInt())
+    }
+
+    private fun errorCodeFor(message: String): String? {
+        val text = message.lowercase()
+        return when {
+            "код " in text || "ограничивать частоту захвата" in text ||
+                "ошибка чтения экрана" in text || "не удалось прочитать экран" in text -> "01"
+            "не распознан pixel battle" in text || "не удалось определить состояние" in text -> "02"
+            "палитр" in text && ("не" in text || "отсутств" in text || "закрыта" in text) -> "03"
+            "цвет игровой клетки" in text || ("цвет " in text && "отсутствует" in text) ||
+                "затемнён" in text -> "04"
+            "android отменил нажатие" in text || "android отклонил нажатие" in text -> "05"
+            "запрещённые области" in text || "безопасн" in text -> "06"
+            "шаблон" in text && ("не готов" in text || "не найден" in text || "не удалось" in text) -> "07"
+            "не вернулась к активному цвету" in text || "не распознана после закрытия" in text -> "08"
+            "управление прервано" in text || "службу специальных возможностей" in text -> "09"
+            "ошибка" in text || "не удалось" in text || "не распознан" in text -> "99"
+            else -> null
+        }
     }
 
     private fun sendAutomationCommand(action: String) {
@@ -398,6 +413,8 @@ class TemplateOverlayService : Service() {
         lockButton = null
         opacityButton = null
         automationStatus = null
+        automationButton = null
+        automationActive = false
         guideBitmap = null
     }
 
