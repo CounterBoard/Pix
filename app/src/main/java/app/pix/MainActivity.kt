@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -16,6 +17,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import app.pix.model.PixelArt
 import app.pix.model.PixelArtProcessor
 import app.pix.overlay.TemplateOverlayService
@@ -36,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         buildScreen()
     }
 
@@ -45,7 +51,12 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(20), dp(20), dp(20), dp(20))
             setBackgroundColor(android.graphics.Color.rgb(14, 16, 34))
         }
-        val scroll = ScrollView(this).apply { addView(root) }
+        applySystemBarInsets(root)
+
+        val scroll = ScrollView(this).apply {
+            clipToPadding = false
+            addView(root)
+        }
 
         root.addView(TextView(this).apply {
             text = "PIXEL ART COMPANION"
@@ -109,6 +120,23 @@ class MainActivity : ComponentActivity() {
         setContentView(scroll)
     }
 
+    private fun applySystemBarInsets(view: View) {
+        val baseLeft = dp(20)
+        val baseTop = dp(20)
+        val baseRight = dp(20)
+        val baseBottom = dp(20)
+        ViewCompat.setOnApplyWindowInsetsListener(view) { target, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            target.updatePadding(
+                left = baseLeft + bars.left,
+                top = baseTop + bars.top,
+                right = baseRight + bars.right,
+                bottom = baseBottom + bars.bottom
+            )
+            insets
+        }
+    }
+
     private fun loadImage(uri: Uri) {
         try {
             val bitmap = contentResolver.openInputStream(uri)?.use {
@@ -158,7 +186,7 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Разрешите Pix отображаться поверх других приложений, затем нажмите кнопку ещё раз", Toast.LENGTH_LONG).show()
             return
         }
-        startService(Intent(this, TemplateOverlayService::class.java)
+        startForegroundService(Intent(this, TemplateOverlayService::class.java)
             .putExtra(TemplateOverlayService.EXTRA_IMAGE_PATH, file.absolutePath))
     }
 
