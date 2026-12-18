@@ -235,7 +235,7 @@ class MainActivity : ComponentActivity() {
             savedTemplate = file
             preview.setImageBitmap(prepared.bitmap)
             dimensionsLabel.text =
-                "Пиксельная сетка: ${prepared.gridWidth} × ${prepared.gridHeight} • итоговый размер: ${prepared.bitmap.width} × ${prepared.bitmap.height} px"
+                "Пиксельная сетка: ${prepared.gridWidth} × ${prepared.gridHeight} • итоговый размер: ${prepared.bitmap.width} × ${prepared.bitmap.height} px • маршрут: цветовые области от нижнего левого угла"
             overlayButton.isEnabled = true
             Toast.makeText(this, "Пиксельный шаблон подготовлен", Toast.LENGTH_SHORT).show()
         } catch (error: Exception) {
