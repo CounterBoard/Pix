@@ -185,13 +185,7 @@ class PixAccessibilityService : AccessibilityService() {
             for (column in 0 until gridWidth) {
                 val point = cellCenter(column, row)
                 if (!GameUiProfile.isSafeBoardTap(point, size)) return false
-                if (controlX >= 0 && controlY >= 0 && controlWidth > 0 && controlHeight > 0) {
-                    val overlapsControls = point.x >= controlX &&
-                        point.x <= controlX + controlWidth &&
-                        point.y >= controlY &&
-                        point.y <= controlY + controlHeight
-                    if (overlapsControls) return false
-                }
+                if (isControlPanelOverlapping(point)) return false
             }
         }
         return true
@@ -236,9 +230,9 @@ class PixAccessibilityService : AccessibilityService() {
             }
 
             val point = cellCenter(cellX, cellY)
-            if (!GameUiProfile.isSafeBoardTap(point, size)) {
+            if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) {
                 screen.recycle()
-                pauseDrawing("Координата клетки попадает в запрещённую область интерфейса.")
+                pauseDrawing("Координата клетки попадает в запрещённую область интерфейса или под панель Pix.")
                 return@captureWithGuideHidden
             }
 
@@ -513,6 +507,19 @@ class PixAccessibilityService : AccessibilityService() {
             guideX + (x + 0.5f) * guideWidth / gridWidth,
             guideY + (y + 0.5f) * guideHeight / gridHeight
         )
+
+    private fun isControlPanelOverlapping(point: GameUiProfile.ScreenPoint): Boolean {
+        // Read live bounds because the user may move the floating controls after
+        // locking the guide; a stale rectangle could permit taps underneath them.
+        val prefs = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        val x = prefs.getInt(TemplateOverlayService.KEY_CONTROL_X, -1)
+        val y = prefs.getInt(TemplateOverlayService.KEY_CONTROL_Y, -1)
+        val width = prefs.getInt(TemplateOverlayService.KEY_CONTROL_WIDTH, 0)
+        val height = prefs.getInt(TemplateOverlayService.KEY_CONTROL_HEIGHT, 0)
+        if (x < 0 || y < 0 || width <= 0 || height <= 0) return false
+        return point.x >= x && point.x <= x + width &&
+            point.y >= y && point.y <= y + height
+    }
 
     private fun isTelegramForeground(): Boolean {
         val root = rootInActiveWindow ?: return false
