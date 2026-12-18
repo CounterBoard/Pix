@@ -6,7 +6,11 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -17,15 +21,26 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import app.pix.automation.PixAccessibilityService
+import kotlin.math.max
+import kotlin.math.min
 
 class TemplateOverlayService : Service() {
     private var windowManager: WindowManager? = null
-    private var imageView: ImageView? = null
-    private var gripView: TextView? = null
-    private var imageParams: WindowManager.LayoutParams? = null
-    private var gripParams: WindowManager.LayoutParams? = null
+    private var guideView: TemplateGuideView? = null
+    private var controlBar: LinearLayout? = null
+    private var guideParams: WindowManager.LayoutParams? = null
+    private var controlParams: WindowManager.LayoutParams? = null
+    private var guideBitmap: Bitmap? = null
+    private var gridWidth = 0
+    private var gridHeight = 0
+    private var locked = false
+    private var guideAlpha = 0.48f
+    private var lockButton: TextView? = null
+    private var opacityButton: TextView? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!Settings.canDrawOverlays(this)) {
@@ -35,70 +50,69 @@ class TemplateOverlayService : Service() {
         }
 
         startOverlayForeground()
-
         val path = intent?.getStringExtra(EXTRA_IMAGE_PATH) ?: run {
             stopSelf()
             return START_NOT_STICKY
         }
-        showOverlay(path)
+        gridWidth = intent.getIntExtra(EXTRA_GRID_WIDTH, 0)
+        gridHeight = intent.getIntExtra(EXTRA_GRID_HEIGHT, 0)
+        if (gridWidth <= 0 || gridHeight <= 0) {
+            Toast.makeText(this, "Не заданы размеры сетки", Toast.LENGTH_LONG).show()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        showGuide(path)
         return START_NOT_STICKY
     }
 
     private fun startOverlayForeground() {
-        val notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            notificationManager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "Плавающий шаблон Pix",
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = "Показывает шаблон пиксель-арта поверх Telegram"
-                    setShowBadge(false)
-                }
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Плавающий шаблон Pix", NotificationManager.IMPORTANCE_LOW)
+                    .apply {
+                        description = "Показывает оригинальное изображение поверх Pixel Battle"
+                        setShowBadge(false)
+                    }
             )
         }
-
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("Pix: шаблон активен")
-            .setContentText("Переместите шаблон за маркер. Нажатия по карте проходят сквозь него.")
+            .setContentText("Совместите изображение с сеткой, зафиксируйте и используйте плавающие кнопки.")
             .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
 
-    private fun showOverlay(path: String) {
-        removeOverlay()
+    private fun showGuide(path: String) {
+        removeWindows()
         val bitmap = BitmapFactory.decodeFile(path) ?: run {
-            Toast.makeText(this, "Не удалось открыть шаблон", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Не удалось открыть оригинал изображения", Toast.LENGTH_SHORT).show()
             stopSelf()
             return
         }
 
-        val manager = getSystemService(WINDOW_SERVICE) as WindowManager
-        windowManager = manager
+        guideBitmap = bitmap
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val metrics = resources.displayMetrics
+        val maxWidth = (metrics.widthPixels * INITIAL_WIDTH_FACTOR).toInt()
+        val maxHeight = (metrics.heightPixels * INITIAL_HEIGHT_FACTOR).toInt()
+        var width = maxWidth
+        var height = (width.toDouble() * bitmap.height / bitmap.width).toInt().coerceAtLeast(dp(80))
+        if (height > maxHeight) {
+            height = maxHeight
+            width = (height.toDouble() * bitmap.width / bitmap.height).toInt().coerceAtLeast(dp(80))
+        }
 
-        val displayWidth = resources.displayMetrics.widthPixels
-        val displayHeight = resources.displayMetrics.heightPixels
-        val width = (displayWidth * 0.72f).toInt().coerceAtLeast(dp(120))
-        val height = (displayHeight * 0.55f).toInt().coerceAtLeast(dp(120))
-
-        val image = ImageView(this).apply {
-            setImageBitmap(bitmap)
-            alpha = 0.48f
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            // The image itself must never intercept taps intended for the game board.
+        val image = TemplateGuideView(this, bitmap, gridWidth, gridHeight).apply {
+            alpha = guideAlpha
         }
         val imageWindow = WindowManager.LayoutParams(
             width,
@@ -109,83 +123,212 @@ class TemplateOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.START
+            x = max(0, (metrics.widthPixels - width) / 2)
+            y = max(dp(120), (metrics.heightPixels - height) / 2)
         }
 
-        val grip = TextView(this).apply {
-            text = "↔"
-            textSize = 23f
-            gravity = Gravity.CENTER
-            setTextColor(0xFFFFFFFF.toInt())
-            background = GradientDrawable().apply {
-                setColor(0xDD0E1022.toInt())
-                setStroke(dp(2), 0xFFFACC15.toInt())
-                cornerRadius = dp(8).toFloat()
-            }
-            contentDescription = "Переместить шаблон Pix"
-            setOnTouchListener(GripTouchListener { dx, dy ->
-                moveOverlay(dx, dy)
-            })
-        }
-        val gripWindow = WindowManager.LayoutParams(
-            dp(48),
-            dp(48),
+        val controls = createControlBar()
+        val controlsWindow = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.CENTER
-            x = -width / 2 + dp(6)
-            y = -height / 2 + dp(6)
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(8)
+            y = dp(170)
         }
 
         try {
-            manager.addView(image, imageWindow)
-            manager.addView(grip, gripWindow)
-            imageView = image
-            gripView = grip
-            imageParams = imageWindow
-            gripParams = gripWindow
+            windowManager?.addView(image, imageWindow)
+            windowManager?.addView(controls, controlsWindow)
+            guideView = image
+            guideParams = imageWindow
+            controlBar = controls
+            controlParams = controlsWindow
+            controls.post { persistGuideBounds() }
+            image.post { persistGuideBounds() }
         } catch (error: Exception) {
-            runCatching { manager.removeView(image) }
-            runCatching { manager.removeView(grip) }
+            runCatching { windowManager?.removeView(image) }
+            runCatching { windowManager?.removeView(controls) }
             Toast.makeText(this, "Не удалось показать шаблон: ${error.message}", Toast.LENGTH_LONG).show()
             stopSelf()
         }
     }
 
-    private fun moveOverlay(dx: Int, dy: Int) {
-        imageParams?.let { params ->
-            params.x += dx
-            params.y += dy
-            imageView?.let { view ->
-                runCatching { windowManager?.updateViewLayout(view, params) }
+    private fun createControlBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = GradientDrawable().apply {
+                setColor(0xF20E1022.toInt())
+                setStroke(dp(1), 0xFF9CA3AF.toInt())
+                cornerRadius = dp(12).toFloat()
             }
         }
-        gripParams?.let { params ->
-            params.x += dx
-            params.y += dy
-            gripView?.let { view ->
-                runCatching { windowManager?.updateViewLayout(view, params) }
-            }
+
+        val dragHandle = control("⠿", "Переместить панель и шаблон").apply {
+            setOnTouchListener(DragListener { dx, dy -> moveOverlay(dx, dy) })
+        }
+        bar.addView(dragHandle, buttonParams())
+
+        val shrink = control("−", "Уменьшить изображение").apply {
+            setOnClickListener { resizeGuide(SCALE_STEP_DOWN) }
+        }
+        bar.addView(shrink, buttonParams())
+
+        val enlarge = control("+", "Увеличить изображение").apply {
+            setOnClickListener { resizeGuide(SCALE_STEP_UP) }
+        }
+        bar.addView(enlarge, buttonParams())
+
+        lockButton = control("🔓", "Зафиксировать или освободить шаблон").apply {
+            setOnClickListener { toggleLock() }
+        }
+        bar.addView(lockButton, buttonParams())
+
+        opacityButton = control("◐", "Изменить прозрачность").apply {
+            setOnClickListener { cycleOpacity() }
+        }
+        bar.addView(opacityButton, buttonParams())
+
+        bar.addView(control("▶", "Начать рисование").apply {
+            setTextColor(0xFF22C55E.toInt())
+            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_START_DRAW) }
+        }, buttonParams())
+
+        bar.addView(control("Ⅱ", "Пауза").apply {
+            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_PAUSE_DRAW) }
+        }, buttonParams())
+
+        bar.addView(control("■", "Остановить рисование").apply {
+            setTextColor(0xFFEF4444.toInt())
+            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_STOP_DRAW) }
+        }, buttonParams())
+
+        return bar
+    }
+
+    private fun sendAutomationCommand(action: String) {
+        sendBroadcast(Intent(action).setPackage(packageName))
+    }
+
+    private fun toggleLock() {
+        locked = !locked
+        lockButton?.text = if (locked) "🔒" else "🔓"
+        lockButton?.contentDescription = if (locked) "Шаблон зафиксирован" else "Разблокировать шаблон"
+        persistGuideBounds()
+        Toast.makeText(
+            this,
+            if (locked) "Шаблон зафиксирован" else "Шаблон можно перемещать и масштабировать",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun resizeGuide(factor: Float) {
+        if (locked) {
+            Toast.makeText(this, "Сначала разблокируйте шаблон", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val params = guideParams ?: return
+        val nextWidth = (params.width * factor).toInt()
+        val nextHeight = (params.height * factor).toInt()
+        val minSize = dp(64)
+        val maxWidth = (resources.displayMetrics.widthPixels * 1.8f).toInt()
+        if (nextWidth < minSize || nextHeight < minSize ||
+            nextWidth > maxWidth || nextHeight > maxWidth
+        ) return
+
+        params.width = nextWidth
+        params.height = nextHeight
+        guideView?.let { windowManager?.updateViewLayout(it, params) }
+        persistGuideBounds()
+    }
+
+    private fun cycleOpacity() {
+        guideAlpha = when {
+            guideAlpha < 0.42f -> 0.48f
+            guideAlpha < 0.56f -> 0.62f
+            else -> 0.34f
+        }
+        guideView?.alpha = guideAlpha
+        opacityButton?.text = when (guideAlpha) {
+            0.62f -> "◕"
+            0.34f -> "◔"
+            else -> "◐"
         }
     }
 
-    private fun removeOverlay() {
-        imageView?.let { view -> runCatching { windowManager?.removeView(view) } }
-        gripView?.let { view -> runCatching { windowManager?.removeView(view) } }
-        imageView = null
-        gripView = null
-        imageParams = null
-        gripParams = null
+    private fun moveOverlay(dx: Int, dy: Int) {
+        if (locked) return
+        guideParams?.let { params ->
+            params.x += dx
+            params.y += dy
+            guideView?.let { windowManager?.updateViewLayout(it, params) }
+        }
+        controlParams?.let { params ->
+            params.x += dx
+            params.y += dy
+            controlBar?.let { windowManager?.updateViewLayout(it, params) }
+        }
+        persistGuideBounds()
+    }
+
+    private fun persistGuideBounds() {
+        val image = guideView ?: return
+        val location = IntArray(2)
+        image.getLocationOnScreen(location)
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putInt(KEY_GRID_WIDTH, gridWidth)
+            .putInt(KEY_GRID_HEIGHT, gridHeight)
+            .putInt(KEY_SCREEN_X, location[0])
+            .putInt(KEY_SCREEN_Y, location[1])
+            .putInt(KEY_SCREEN_WIDTH, image.width)
+            .putInt(KEY_SCREEN_HEIGHT, image.height)
+            .putBoolean(KEY_LOCKED, locked)
+            .putFloat(KEY_ALPHA, guideAlpha)
+            .apply()
+    }
+
+    private fun removeWindows() {
+        guideView?.let { runCatching { windowManager?.removeView(it) } }
+        controlBar?.let { runCatching { windowManager?.removeView(it) } }
+        guideView = null
+        controlBar = null
+        guideParams = null
+        controlParams = null
+        lockButton = null
+        opacityButton = null
+        guideBitmap = null
+    }
+
+    private fun control(text: String, description: String) = TextView(this).apply {
+        this.text = text
+        textSize = 17f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        contentDescription = description
+        background = GradientDrawable().apply {
+            setColor(0xFF1F2937.toInt())
+            cornerRadius = dp(7).toFloat()
+        }
+        isClickable = true
+    }
+
+    private fun buttonParams() = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+        marginStart = dp(2)
+        marginEnd = dp(2)
     }
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
-        removeOverlay()
+        removeWindows()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -194,11 +337,56 @@ class TemplateOverlayService : Service() {
 
     companion object {
         const val EXTRA_IMAGE_PATH = "app.pix.extra.IMAGE_PATH"
+        const val EXTRA_GRID_WIDTH = "app.pix.extra.GRID_WIDTH"
+        const val EXTRA_GRID_HEIGHT = "app.pix.extra.GRID_HEIGHT"
+
+        const val PREFS_NAME = "pix_overlay_state"
+        const val KEY_GRID_WIDTH = "grid_width"
+        const val KEY_GRID_HEIGHT = "grid_height"
+        const val KEY_SCREEN_X = "screen_x"
+        const val KEY_SCREEN_Y = "screen_y"
+        const val KEY_SCREEN_WIDTH = "screen_width"
+        const val KEY_SCREEN_HEIGHT = "screen_height"
+        const val KEY_LOCKED = "locked"
+        const val KEY_ALPHA = "alpha"
+
         private const val CHANNEL_ID = "pix_template_overlay"
         private const val NOTIFICATION_ID = 1601
+        private const val INITIAL_WIDTH_FACTOR = 0.72f
+        private const val INITIAL_HEIGHT_FACTOR = 0.62f
+        private const val SCALE_STEP_UP = 1.08f
+        private const val SCALE_STEP_DOWN = 0.92f
     }
 
-    private class GripTouchListener(
+    private class TemplateGuideView(
+        context: android.content.Context,
+        private val bitmap: Bitmap,
+        private val columns: Int,
+        private val rows: Int
+    ) : View(context) {
+        private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x55FFFFFF
+            strokeWidth = 1f
+            style = Paint.Style.STROKE
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawBitmap(bitmap, null, android.graphics.Rect(0, 0, width, height), bitmapPaint)
+            // Fine, low-contrast grid lines reveal the exact logical game-cell spacing.
+            for (column in 1 until columns) {
+                val x = width.toFloat() * column / columns
+                canvas.drawLine(x, 0f, x, height.toFloat(), gridPaint)
+            }
+            for (row in 1 until rows) {
+                val y = height.toFloat() * row / rows
+                canvas.drawLine(0f, y, width.toFloat(), y, gridPaint)
+            }
+        }
+    }
+
+    private class DragListener(
         private val onDrag: (Int, Int) -> Unit
     ) : View.OnTouchListener {
         private var lastX = 0f
@@ -211,7 +399,6 @@ class TemplateOverlayService : Service() {
                     lastY = event.rawY
                     return true
                 }
-
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - lastX).toInt()
                     val dy = (event.rawY - lastY).toInt()
@@ -220,7 +407,6 @@ class TemplateOverlayService : Service() {
                     if (dx != 0 || dy != 0) onDrag(dx, dy)
                     return true
                 }
-
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
             }
             return true
