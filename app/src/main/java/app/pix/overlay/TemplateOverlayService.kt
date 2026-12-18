@@ -46,29 +46,39 @@ class TemplateOverlayService : Service() {
     private var opacityButton: TextView? = null
     private var automationStatus: TextView? = null
     private var automationButton: TextView? = null
+    private var guardButton: TextView? = null
+    private var collapseButton: TextView? = null
+    private var controlsRow: LinearLayout? = null
     private var automationActive = false
+    private var guardActive = false
+    private var collapsed = false
     private var guideTemporarilyHidden = false
 
     private val guideVisibilityReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 ACTION_HIDE_GUIDE -> {
+                    // Hide only the image: the floating controls stay on screen
+                    // while Pix checks game colors and button readiness.
                     guideTemporarilyHidden = true
                     guideView?.visibility = View.INVISIBLE
-                    controlBar?.visibility = View.INVISIBLE
                 }
                 ACTION_SHOW_GUIDE -> {
                     guideTemporarilyHidden = false
-                    guideView?.visibility = View.VISIBLE
-                    controlBar?.visibility = View.VISIBLE
+                    if (!collapsed) guideView?.visibility = View.VISIBLE
                 }
                 ACTION_AUTOMATION_STATUS -> {
                     val message = intent.getStringExtra(EXTRA_AUTOMATION_STATUS).orEmpty()
                     automationStatus?.contentDescription = message
                     val errorCode = errorCodeFor(message)
                     val isError = errorCode != null
+                    if (intent.hasExtra(EXTRA_GUARD_ACTIVE)) {
+                        guardActive = intent.getBooleanExtra(EXTRA_GUARD_ACTIVE, false)
+                        updateGuardButton()
+                    }
                     if (isError || message.startsWith("Готово") ||
-                        message.startsWith("Расстановка остановлена") || message == "Пауза"
+                        message.startsWith("Расстановка остановлена") ||
+                        message.startsWith("Защита выключена") || message == "Пауза"
                     ) automationActive = false
                     updateAutomationButton()
                     automationStatus?.text = if (errorCode != null) "E$errorCode · $message" else message
@@ -228,27 +238,32 @@ class TemplateOverlayService : Service() {
                 cornerRadius = dp(12).toFloat()
             }
         }
-        val controlsRow = LinearLayout(this).apply {
+        val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        controlsRow.addView(control("⠿", "Переместить панель и шаблон").apply {
+        controlsRow = row
+        collapseButton = control("▾", "Свернуть шаблон и панель Pix").apply {
+            setOnClickListener { toggleCollapsed() }
+        }
+        row.addView(collapseButton, compactButtonParams())
+        row.addView(control("⠿", "Переместить панель и шаблон").apply {
             setOnTouchListener(DragListener { dx, dy -> moveOverlay(dx, dy) })
         }, buttonParams())
-        controlsRow.addView(control("−", "Уменьшить изображение").apply {
+        row.addView(control("−", "Уменьшить изображение").apply {
             setOnClickListener { resizeGuide(SCALE_STEP_DOWN) }
         }, buttonParams())
-        controlsRow.addView(control("+", "Увеличить изображение").apply {
+        row.addView(control("+", "Увеличить изображение").apply {
             setOnClickListener { resizeGuide(SCALE_STEP_UP) }
         }, buttonParams())
         lockButton = control("🔓", "Зафиксировать или освободить шаблон").apply {
             setOnClickListener { toggleLock() }
         }
-        controlsRow.addView(lockButton, buttonParams())
+        row.addView(lockButton, buttonParams())
         opacityButton = control("◐", "Изменить прозрачность").apply {
             setOnClickListener { cycleOpacity() }
         }
-        controlsRow.addView(opacityButton, buttonParams())
+        row.addView(opacityButton, buttonParams())
         automationButton = control("▶", "Начать рисование").apply {
             setTextColor(0xFF22C55E.toInt())
             setOnClickListener {
@@ -260,8 +275,20 @@ class TemplateOverlayService : Service() {
                 )
             }
         }
-        controlsRow.addView(automationButton, buttonParams())
-        bar.addView(controlsRow)
+        row.addView(automationButton, buttonParams())
+        guardButton = control("🛡", "Включить непрерывную защиту пиксельарта").apply {
+            setOnClickListener {
+                guardActive = !guardActive
+                updateGuardButton()
+                if (guardActive) {
+                    automationActive = true
+                    updateAutomationButton()
+                }
+                sendAutomationCommand(PixAccessibilityService.ACTION_TOGGLE_GUARD)
+            }
+        }
+        row.addView(guardButton, buttonParams())
+        bar.addView(row)
 
         automationStatus = TextView(this).apply {
             text = "Готов"
@@ -287,6 +314,41 @@ class TemplateOverlayService : Service() {
         automationButton?.text = if (automationActive) "■" else "▶"
         automationButton?.contentDescription = if (automationActive) "Остановить рисование" else "Начать рисование"
         automationButton?.setTextColor(if (automationActive) 0xFFEF4444.toInt() else 0xFF22C55E.toInt())
+    }
+
+    private fun updateGuardButton() {
+        guardButton?.contentDescription =
+            if (guardActive) "Выключить непрерывную защиту пиксельарта"
+            else "Включить непрерывную защиту пиксельарта"
+        guardButton?.setTextColor(if (guardActive) 0xFF22C55E.toInt() else Color.WHITE)
+    }
+
+    private fun toggleCollapsed() {
+        collapsed = !collapsed
+        val row = controlsRow ?: return
+        for (index in 0 until row.childCount) {
+            val child = row.getChildAt(index)
+            child.visibility = if (!collapsed || child === collapseButton) View.VISIBLE else View.GONE
+        }
+        automationStatus?.visibility = if (collapsed) View.GONE else View.VISIBLE
+        guideView?.visibility = if (collapsed || guideTemporarilyHidden) View.INVISIBLE else View.VISIBLE
+        collapseButton?.text = if (collapsed) "▸" else "▾"
+        collapseButton?.contentDescription =
+            if (collapsed) "Развернуть шаблон и панель Pix"
+            else "Свернуть шаблон и панель Pix"
+
+        controlBar?.post {
+            val bar = controlBar ?: return@post
+            val params = controlParams ?: return@post
+            params.width = if (collapsed) {
+                WindowManager.LayoutParams.WRAP_CONTENT
+            } else {
+                (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(240))
+            }
+            params.height = WindowManager.LayoutParams.WRAP_CONTENT
+            windowManager?.updateViewLayout(bar, params)
+            persistGuideBounds()
+        }
     }
 
     private fun errorCodeFor(message: String): String? {
@@ -414,7 +476,12 @@ class TemplateOverlayService : Service() {
         opacityButton = null
         automationStatus = null
         automationButton = null
+        guardButton = null
+        collapseButton = null
+        controlsRow = null
         automationActive = false
+        guardActive = false
+        collapsed = false
         guideBitmap = null
     }
 
@@ -432,6 +499,11 @@ class TemplateOverlayService : Service() {
     }
 
     private fun buttonParams() = LinearLayout.LayoutParams(dp(26), dp(32)).apply {
+        marginStart = dp(2)
+        marginEnd = dp(2)
+    }
+
+    private fun compactButtonParams() = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
         marginStart = dp(2)
         marginEnd = dp(2)
     }
@@ -456,6 +528,7 @@ class TemplateOverlayService : Service() {
         const val ACTION_SHOW_GUIDE = "app.pix.overlay.SHOW_GUIDE"
         const val ACTION_AUTOMATION_STATUS = "app.pix.overlay.AUTOMATION_STATUS"
         const val EXTRA_AUTOMATION_STATUS = "app.pix.overlay.EXTRA_AUTOMATION_STATUS"
+        const val EXTRA_GUARD_ACTIVE = "app.pix.overlay.EXTRA_GUARD_ACTIVE"
 
         const val PREFS_NAME = "pix_overlay_state"
         const val KEY_GRID_WIDTH = "grid_width"
