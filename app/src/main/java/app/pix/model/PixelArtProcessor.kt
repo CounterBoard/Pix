@@ -3,13 +3,12 @@ package app.pix.model
 import android.graphics.Bitmap
 import android.graphics.Color
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * PixelArt keeps the original-resolution bitmap for the transparent overlay.
- * The selected grid dimensions describe game-cell correspondence only; they
- * are never used to downscale or quantize the displayed source image.
+ * PixelArt contains a full-resolution preview whose content is quantized to
+ * exactly gridWidth × gridHeight logical pixels. It is enlarged with nearest-
+ * neighbour sampling, so every logical pixel becomes a crisp rectangular block.
  */
 data class PixelArt(
     val bitmap: Bitmap,
@@ -24,8 +23,10 @@ data class PixelArt(
 
 object PixelArtProcessor {
     /**
-     * User edits gridWidth; gridHeight is derived from the source aspect ratio.
-     * The bitmap returned is the full original image, not a pixelated thumbnail.
+     * Downsamples the original image to the requested logical grid, maps every
+     * grid cell to the nearest supported game color, then enlarges it back to
+     * the original dimensions without interpolation. The result retains the
+     * original pixel dimensions while visibly showing the requested pixel grid.
      */
     fun convert(source: Bitmap, gridWidth: Int): PixelArt {
         require(gridWidth in 1..512) { "Ширина сетки должна быть от 1 до 512 клеток" }
@@ -38,18 +39,32 @@ object PixelArtProcessor {
             "Слишком большая сетка"
         }
 
-        return PixelArt(
-            bitmap = source,
-            gridWidth = gridWidth,
-            gridHeight = gridHeight
-        )
+        val logical = Bitmap.createBitmap(gridWidth, gridHeight, Bitmap.Config.ARGB_8888)
+        try {
+            for (row in 0 until gridHeight) {
+                for (column in 0 until gridWidth) {
+                    val paletteHex = averageSourceCellColor(
+                        source, gridWidth, gridHeight, column, row
+                    )
+                    logical.setPixel(column, row, Color.parseColor(paletteHex))
+                }
+            }
+
+            // Filtering=false is essential: bilinear interpolation would create
+            // colors outside the 16-color palette and blur cell boundaries.
+            val fullResolution = Bitmap.createScaledBitmap(
+                logical, source.width, source.height, false
+            )
+            return PixelArt(fullResolution, gridWidth, gridHeight)
+        } finally {
+            logical.recycle()
+        }
     }
 
     /**
-     * Computes a representative color for one logical game cell by averaging
-     * an evenly-spaced sample of the original-resolution image region. Only
-     * this analysis color is quantized to the game's palette; the overlay image
-     * remains untouched and high-resolution.
+     * Returns the representative palette color of a logical cell in a bitmap
+     * that already has the requested cell dimensions (including the enlarged
+     * pixelated bitmap used by the automation service).
      */
     fun averageCellColor(
         source: Bitmap,
@@ -60,16 +75,27 @@ object PixelArtProcessor {
     ): String {
         require(gridWidth > 0 && gridHeight > 0)
         require(cellX in 0 until gridWidth && cellY in 0 until gridHeight)
+        return averageSourceCellColor(source, gridWidth, gridHeight, cellX, cellY)
+    }
 
+    private fun averageSourceCellColor(
+        source: Bitmap,
+        gridWidth: Int,
+        gridHeight: Int,
+        cellX: Int,
+        cellY: Int
+    ): String {
         val left = (cellX.toLong() * source.width / gridWidth).toInt()
-        val right = (((cellX + 1L) * source.width) / gridWidth).toInt().coerceAtMost(source.width)
+        val right = (((cellX + 1L) * source.width) / gridWidth)
+            .toInt().coerceAtMost(source.width)
         val top = (cellY.toLong() * source.height / gridHeight).toInt()
-        val bottom = (((cellY + 1L) * source.height) / gridHeight).toInt().coerceAtMost(source.height)
+        val bottom = (((cellY + 1L) * source.height) / gridHeight)
+            .toInt().coerceAtMost(source.height)
 
         val cellWidth = max(1, right - left)
         val cellHeight = max(1, bottom - top)
-        val sampleStepX = max(1, cellWidth / MAX_SAMPLES_PER_AXIS)
-        val sampleStepY = max(1, cellHeight / MAX_SAMPLES_PER_AXIS)
+        val stepX = max(1, cellWidth / MAX_SAMPLES_PER_AXIS)
+        val stepY = max(1, cellHeight / MAX_SAMPLES_PER_AXIS)
 
         var red = 0L
         var green = 0L
@@ -79,14 +105,17 @@ object PixelArtProcessor {
         while (y < bottom.coerceAtLeast(top + 1)) {
             var x = left
             while (x < right.coerceAtLeast(left + 1)) {
-                val color = source.getPixel(x.coerceIn(0, source.width - 1), y.coerceIn(0, source.height - 1))
+                val color = source.getPixel(
+                    x.coerceIn(0, source.width - 1),
+                    y.coerceIn(0, source.height - 1)
+                )
                 red += Color.red(color)
                 green += Color.green(color)
                 blue += Color.blue(color)
                 count++
-                x += sampleStepX
+                x += stepX
             }
-            y += sampleStepY
+            y += stepY
         }
 
         val average = Color.rgb(
