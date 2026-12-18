@@ -363,10 +363,6 @@ class PixAccessibilityService : AccessibilityService() {
             val paletteStillOpen = GameUiProfile.paletteOpen(screen)
             val placeVisible = GameUiProfile.placeButtonVisible(screen)
             screen.recycle()
-            if (!isTelegram) {
-                pauseDrawing("Telegram потерял фокус. Расстановка остановлена.")
-                return@captureWithGuideHidden
-            }
             if (paletteStillOpen || !placeVisible) {
                 pauseDrawing("Кнопка «ПОСТАВИТЬ» не распознана после закрытия палитры.")
             } else {
