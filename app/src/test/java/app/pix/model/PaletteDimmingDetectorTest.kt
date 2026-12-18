@@ -40,6 +40,20 @@ class PaletteDimmingDetectorTest {
     }
 
     @Test
+    fun detectsDimmingOnTheNearBlackCanvasFromTheScreenshots() {
+        val clean = List(100) { 7.4 }
+        val dimmed = List(100) { 2.1 }
+
+        assertTrue(
+            PaletteDimmingDetector.isDimmed(
+                referenceLuminance = clean,
+                currentLuminance = dimmed,
+                minReferenceLuminance = 4.0
+            )
+        )
+    }
+
+    @Test
     fun requiresEnoughReliableSamples() {
         val clean = List(8) { 180.0 }
         val current = List(8) { 80.0 }
