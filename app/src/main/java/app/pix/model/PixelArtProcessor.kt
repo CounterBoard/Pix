@@ -24,17 +24,12 @@ object PixelArtProcessor {
 
         val tiny = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(tiny)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG.not()).apply {
+        val paint = Paint().apply {
             isAntiAlias = false
             isFilterBitmap = false
             isDither = false
         }
-        canvas.drawBitmap(
-            source,
-            null,
-            Rect(0, 0, targetWidth, targetHeight),
-            paint
-        )
+        canvas.drawBitmap(source, null, Rect(0, 0, targetWidth, targetHeight), paint)
 
         val pixels = IntArray(targetWidth * targetHeight)
         tiny.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
