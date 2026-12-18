@@ -25,6 +25,7 @@ import androidx.core.view.updatePadding
 import app.pix.automation.PixAccessibilityService
 import app.pix.model.PixelArt
 import app.pix.model.PixelArtProcessor
+import app.pix.model.PixelDrawOrderStore
 import app.pix.overlay.TemplateOverlayService
 import java.io.File
 import java.io.FileOutputStream
@@ -222,6 +223,14 @@ class MainActivity : ComponentActivity() {
                 output.flush()
             }
 
+            PixelDrawOrderStore.write(
+                File(filesDir, DRAW_ORDER_FILE_NAME),
+                prepared.gridWidth,
+                prepared.gridHeight,
+                prepared.drawOrderFingerprint,
+                prepared.drawOrder
+            )
+
             pixelArt = prepared
             savedTemplate = file
             preview.setImageBitmap(prepared.bitmap)
@@ -314,5 +323,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
+        private const val DRAW_ORDER_FILE_NAME = "pixel-template.order"
     }
 }
