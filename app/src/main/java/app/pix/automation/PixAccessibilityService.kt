@@ -138,11 +138,6 @@ class PixAccessibilityService : AccessibilityService() {
                 screen.recycle()
                 return@captureWithGuideHidden
             }
-            if (!isTelegramForeground()) {
-                screen.recycle()
-                pauseDrawing("Pix работает только когда Telegram находится на переднем плане.")
-                return@captureWithGuideHidden
-            }
             val isPaletteOpen = GameUiProfile.paletteOpen(screen)
             if (!isPaletteOpen && !GameUiProfile.isPixelBattleScreen(screen)) {
                 screen.recycle()
@@ -205,11 +200,6 @@ class PixAccessibilityService : AccessibilityService() {
             }
 
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-            if (!isTelegramForeground()) {
-                screen.recycle()
-                pauseDrawing("Telegram потерял фокус. Расстановка остановлена.")
-                return@captureWithGuideHidden
-            }
             if (GameUiProfile.paletteOpen(screen)) {
                 screen.recycle()
                 pauseDrawing("Открыта палитра. Закройте её и нажмите ▶ для продолжения.")
@@ -277,11 +267,6 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
         captureWithGuideHidden { screen ->
-            if (!isTelegramForeground()) {
-                screen.recycle()
-                pauseDrawing("Telegram потерял фокус. Вернитесь в Pixel Battle и нажмите ▶.")
-                return@captureWithGuideHidden
-            }
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
             val paletteOpen = GameUiProfile.paletteOpen(screen)
             val gameScreen = GameUiProfile.isPixelBattleScreen(screen)
@@ -331,13 +316,8 @@ class PixAccessibilityService : AccessibilityService() {
     private fun verifyPaletteThenChoose(targetHex: String, size: GameUiProfile.ScreenSize) {
         if (!running || paused) return
         captureWithGuideHidden { screen ->
-            val isTelegram = isTelegramForeground()
             val isPalette = GameUiProfile.paletteOpen(screen)
             screen.recycle()
-            if (!isTelegram) {
-                pauseDrawing("Telegram потерял фокус. Расстановка остановлена.")
-                return@captureWithGuideHidden
-            }
             if (!isPalette) {
                 pauseDrawing("Кнопка «Цвет» не открыла ожидаемую палитру. Нажатия остановлены.")
                 return@captureWithGuideHidden
@@ -360,7 +340,6 @@ class PixAccessibilityService : AccessibilityService() {
     private fun closePaletteIfNeededThenPlace(size: GameUiProfile.ScreenSize) {
         if (!running || paused) return
         captureWithGuideHidden { screen ->
-            val isTelegram = isTelegramForeground()
             val paletteStillOpen = GameUiProfile.paletteOpen(screen)
             val placeVisible = GameUiProfile.placeButtonVisible(screen)
             screen.recycle()
@@ -511,12 +490,6 @@ class PixAccessibilityService : AccessibilityService() {
         if (x < 0 || y < 0 || width <= 0 || height <= 0) return false
         return point.x >= x && point.x <= x + width &&
             point.y >= y && point.y <= y + height
-    }
-
-    private fun isTelegramForeground(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val activePackage = root.packageName?.toString()?.lowercase().orEmpty()
-        return activePackage.contains("telegram")
     }
 
     private fun sampleAt(bitmap: Bitmap, x: Int, y: Int): app.pix.model.RgbSample {
