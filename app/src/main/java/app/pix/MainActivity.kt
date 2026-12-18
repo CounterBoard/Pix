@@ -92,6 +92,14 @@ class MainActivity : ComponentActivity() {
                     captureStatus.text = "Ошибка захвата: " +
                         (intent.getStringExtra(ScreenCaptureService.EXTRA_ERROR_MESSAGE) ?: "неизвестная ошибка")
                 }
+                ScreenCaptureService.ACTION_CAPTURE_VISIBILITY -> {
+                    val visible = intent.getBooleanExtra(ScreenCaptureService.EXTRA_CONTENT_VISIBLE, false)
+                    if (visible) {
+                        captureStatus.text = "Окно Telegram видно. Предпросмотр обновляется."
+                    } else {
+                        captureStatus.text = "Telegram скрыт. Последний корректный кадр сохранён."
+                    }
+                }
             }
         }
     }
@@ -110,6 +118,7 @@ class MainActivity : ComponentActivity() {
             addAction(ScreenCaptureService.ACTION_FRAME_AVAILABLE)
             addAction(ScreenCaptureService.ACTION_CAPTURE_STOPPED)
             addAction(ScreenCaptureService.ACTION_CAPTURE_ERROR)
+            addAction(ScreenCaptureService.ACTION_CAPTURE_VISIBILITY)
         }
         ContextCompat.registerReceiver(
             this,
