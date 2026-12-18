@@ -52,9 +52,13 @@ object PixelArtProcessor {
 
             // Filtering=false is essential: bilinear interpolation would create
             // colors outside the 16-color palette and blur cell boundaries.
-            val fullResolution = Bitmap.createScaledBitmap(
-                logical, source.width, source.height, false
-            )
+            val fullResolution = if (
+                source.width == gridWidth && source.height == gridHeight
+            ) {
+                logical.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                Bitmap.createScaledBitmap(logical, source.width, source.height, false)
+            }
             return PixelArt(fullResolution, gridWidth, gridHeight)
         } finally {
             logical.recycle()
