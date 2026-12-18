@@ -149,6 +149,34 @@ object GameUiProfile {
     fun isPixelBattleScreen(bitmap: Bitmap): Boolean =
         colorButtonVisible(bitmap) && placeButtonVisible(bitmap)
 
+    /**
+     * Human-readable values from the actual captured frame. Shown when the
+     * fixed screenshot profile does not match, so a coordinate mismatch is
+     * diagnosable instead of looking like a dead Start button.
+     */
+    fun diagnostics(bitmap: Bitmap): String {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return "Кадр пустой"
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val y = scaleY(COLOR_BUTTON_BORDER_Y, size).toInt().coerceIn(0, bitmap.height - 1)
+        val left = scaleX(COLOR_BUTTON_BORDER_LEFT, size).toInt().coerceIn(0, bitmap.width - 1)
+        val right = scaleX(COLOR_BUTTON_BORDER_RIGHT, size).toInt().coerceIn(0, bitmap.width - 1)
+        var white = 0
+        val samples = 17
+        for (index in 0 until samples) {
+            val x = left + ((right - left) * index / (samples - 1))
+            val color = bitmap.getPixel(x, y)
+            if (android.graphics.Color.red(color) > 220 &&
+                android.graphics.Color.green(color) > 220 &&
+                android.graphics.Color.blue(color) > 220
+            ) white++
+        }
+        val placePoint = point(505f, 1294f, size)
+        val place = sample(bitmap, placePoint)
+        return "Кадр ${bitmap.width}×${bitmap.height}; рамка «Цвет» $white/$samples; " +
+            "пиксель кнопки «Поставить» RGB(${place?.red},${place?.green},${place?.blue}); " +
+            "палитра=${paletteOpen(bitmap)}"
+    }
+
     private fun point(x: Float, y: Float, size: ScreenSize) =
         ScreenPoint(scaleX(x, size), scaleY(y, size))
 
