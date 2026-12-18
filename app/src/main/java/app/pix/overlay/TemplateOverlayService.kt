@@ -171,7 +171,7 @@ class TemplateOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(8)
-            y = dp(170)
+            y = dp(70)
         }
 
         try {
@@ -387,8 +387,6 @@ class TemplateOverlayService : Service() {
 
         private const val CHANNEL_ID = "pix_template_overlay"
         private const val NOTIFICATION_ID = 1601
-        private const val INITIAL_WIDTH_FACTOR = 0.72f
-        private const val INITIAL_HEIGHT_FACTOR = 0.62f
         private const val SCALE_STEP_UP = 1.08f
         private const val SCALE_STEP_DOWN = 0.92f
     }
