@@ -1,64 +1,68 @@
 # Pix
 
-Android companion app for preparing pixel-art templates and aligning them over Telegram Pixel Battle.
+Android companion app for aligning an original-resolution image over Telegram Pixel Battle and placing its cells through floating controls.
 
 ## Platform
 
-- Android 10+ (minimum API 29).
 - Android 16 / API 36 target.
-- Android Gradle Plugin 8.9.1, Gradle 8.11.1, Kotlin 2.0.21, JDK 17.
+- Android 10+ base install target; screenshot-based drawing requires API 30+.
+- Kotlin 2.0.21, Android Gradle Plugin 8.9.1, Gradle 8.11.1, JDK 17.
 
-## Current implementation
+## User workflow
 
-- Import an image using the Android content picker.
-- Resize to a pixel grid with fixed aspect ratio; height is calculated from source dimensions.
-- Quantize pixels to the Pixel Battle 16-color palette.
-- Show a translucent floating template over another app. Its image is touch-through; a separate grip moves it.
-- Start a user-consented MediaProjection session. On Android 14+, the system picker lets the user choose app content; select Telegram rather than the entire display so Pix's overlay is excluded from captured frames.
-- Capture the selected app into an ImageReader, update a cached JPEG preview, and handle captured-content resize and visibility callbacks. When Telegram is hidden behind Pix, the service preserves the last good frame instead of replacing it with a blank capture.
-- Calibrate the board from two tapped cell centers in the captured preview: the upper-left template cell and lower-right template cell. Pinch to zoom and drag to pan the preview before selecting the points.
-- Save the calibration transform and status-bar offset for later touch-coordinate mapping.
-- Analyze calibrated cell centers against the exact 16-color palette.
+1. Load an image. Pix preserves the bitmap at its decoded original dimensions.
+2. Enter the number of game cells across the image. Grid height is calculated from the original aspect ratio; the aspect ratio is locked.
+3. Show the floating guide over Telegram.
+4. Align the image visually to the game board. The guide draws low-contrast grid lines at the requested number of cells.
+5. Use the floating grip to move the guide, minus / plus to scale, the lock button to fix its position, and the opacity button to adjust transparency.
+6. Press Start to begin, Pause to pause, or Stop to stop.
 
-## Color-state handling
+No live screen preview or manual two-point calibration screen is part of the workflow.
 
-The supplied screenshots show a 4×4 palette window that dims the board behind it. A selected board cell may also appear darker after it is tapped.
+## High-resolution image and cell map
 
-Pix therefore applies separate rules:
+- The displayed guide uses the original bitmap without pixelating it or converting the visible image to the game's limited palette.
+- Grid width is user-defined; grid height is derived from source aspect ratio.
+- The image remains original-resolution. For each logical game cell Pix computes a representative color from that cell's source-image region and maps only that analysis color to the nearest Pixel Battle palette entry.
+- The original image is never overwritten by the representative colors.
 
-- A clean reference frame is saved only when the user confirms that the palette is closed and no cell is selected.
-- A broad dim layer is detected from the median brightness ratio of up to 256 calibrated board samples, including the near-black canvas background visible in the supplied screenshots. A single or small number of darkened cells cannot trigger the palette-open state.
-- Frames classified as palette-open are not used to update cell colors.
-- A selected cell's darkened sample is classified separately from an exact palette color. The last clean cell color remains cached and is not overwritten.
-- The palette swatch lookup follows the screenshot's exact 4×4 arrangement.
+## Screenshot-derived Pixel Battle UI profile
 
-The user must capture a clean reference after calibration before analyzing later frames. Screen capture is refreshed periodically while the user-approved session is active.
+The tap map is based on the supplied 709×1779 screenshots:
+
+- ЦВЕТ button: reference point (111, 1294).
+- Palette close X: (646, 1037).
+- ПОСТАВИТЬ: (591, 1294).
+- Palette: exact 4×4 swatch arrangement in PaletteGrid.rows; swatch centers are mapped from the screenshot.
+- Board tap area: only the central play area, reference bounds x=90..708, y=366..1233.
+
+The left-side tools, upper mini-app header, online counter, bottom controls/navigation, and Android navigation region are excluded from board taps. Pix checks that the ЦВЕТ and red ПОСТАВИТЬ controls are visible before proceeding, verifies the expected 4×4 palette before choosing a swatch, and pauses rather than guessing when the screenshot does not match the profile.
+
+All screenshot coordinates are scaled from the reference image to the captured display dimensions. A layout change in the mini-app intentionally stops automation until the profile is updated.
+
+## Automation
+
+- Requires the user to enable Pix in Android Accessibility settings. The service uses user-visible accessibility gestures for taps and one-shot screenshots for screen-state and cell-color checks.
+- The guide image is hidden briefly while a single screenshot is sampled, then shown again. No continuous screen stream or separate MediaProjection setup is used.
+- Cell color is sampled before the cell is tapped. Therefore the selected-cell darkening effect is not treated as a new board color.
+- If a selected cell is already darkened before Pix samples it, or if its color is not confidently one of the palette colors, Pix pauses rather than guessing.
+- A mismatched cell is selected, the ЦВЕТ button is opened, the correct swatch is chosen, the palette is closed if it remains open, and ПОСТАВИТЬ is pressed.
+- Pix waits five seconds between processed cells. Already-correct cells are skipped.
+- Progress is saved by cell index. Pause pauses and Start resumes; Stop stops and resets progress.
+
+## Permissions
+
+- Display over other apps: needed for the translucent guide and floating controls.
+- Accessibility service: needed for screenshot checks and gesture dispatch. The user must explicitly enable it in Android Settings.
 
 ## Build
 
 Open the project in Android Studio with Android 16 SDK Platform 36 installed, or run:
 
-```bash
-gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
-```
+    gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
-GitHub Actions installs Android 16 SDK Platform 36, runs JVM unit tests, builds the debug APK, and uploads it as the `Pix-debug` artifact.
-
-## Still to implement
-
-- Automatic detection of a changed game coordinate/zoom state and calibration invalidation beyond capture-size changes.
-- A full placement state machine with pause/resume and durable per-cell progress.
-- Accessibility-driven taps for selecting palette swatches, board cells, and the game's Place button.
-- Five-second pacing, completion confirmation, retry handling, and safe stop behavior.
-
-## Permissions and limitations
-
-Overlay display, foreground services, screen capture, and accessibility gestures require explicit user consent / enablement. Android requires user consent for every new MediaProjection session, and each projection token is single-use for creating a virtual display. The app pauses when screen state or calibration is uncertain. Automated interaction may be restricted by the game operator's rules.
+GitHub Actions installs Android 16 SDK Platform 36, runs JVM tests, builds the debug APK, and uploads it as the Pix-debug artifact.
 
 ## Palette
 
-Supplied palette values (in the order provided):
-
-`#0E1022 #FFFFFF #9CA3AF #374151 #22C55E #FACC15 #F97316 #EF4444 #14B8A6 #3B82F6 #6366F1 #A855F7 #06B6D4 #FDE047 #92400E #EC4899`
-
-The screenshot-derived visual swatch order is documented in `PaletteGrid.rows`.
+The color values supplied for Pixel Battle are stored in PixelPalette. The screenshot-derived row-major 4×4 layout is stored in PaletteGrid.rows.
