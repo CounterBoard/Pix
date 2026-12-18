@@ -143,16 +143,32 @@ object GameUiProfile {
     fun placeButtonVisible(bitmap: Bitmap): Boolean = placeButtonReady(bitmap)
 
     /**
-     * Pixel Battle enables the action button with the exact red #E50914.
-     * Allow a small per-channel tolerance for display compositing and scaling,
-     * but reject the visibly darkened/disabled button state.
+     * Pixel Battle enables the action button with the red #E50914 fill.
+     * Sample several points well inside the button instead of relying on one
+     * pixel: text, antialiasing, capture scaling or a tiny layout shift can
+     * affect an individual sample. Require most samples to match the red fill.
      */
     fun placeButtonReady(bitmap: Bitmap): Boolean {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return false
         val size = ScreenSize(bitmap.width, bitmap.height)
-        val color = sample(bitmap, point(505f, 1294f, size)) ?: return false
-        return kotlin.math.abs(color.red - 0xE5) <= 24 &&
-            kotlin.math.abs(color.green - 0x09) <= 20 &&
-            kotlin.math.abs(color.blue - 0x14) <= 20
+        val redFillPoints = arrayOf(
+            520f to 1275f,
+            665f to 1275f,
+            515f to 1315f,
+            670f to 1315f,
+            600f to 1310f
+        )
+        var redMatches = 0
+        for ((x, y) in redFillPoints) {
+            val color = sample(bitmap, point(x, y, size)) ?: continue
+            if (kotlin.math.abs(color.red - 0xE5) <= 28 &&
+                kotlin.math.abs(color.green - 0x09) <= 24 &&
+                kotlin.math.abs(color.blue - 0x14) <= 24
+            ) {
+                redMatches++
+            }
+        }
+        return redMatches >= 3
     }
 
     /**
