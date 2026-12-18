@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
 
         root.addView(sectionTitle("3. Калибровка карты"), marginParams(top = 20))
         root.addView(TextView(this).apply {
-            text = "На снимке коснитесь центра первой ячейки шаблона (верхний левый угол), затем центра последней ячейки (нижний правый угол). Перед этим совместите шаблон с игровой сеткой."
+            text = "На снимке коснитесь центра первой ячейки шаблона (верхний левый угол), затем центра последней ячейки (нижний правый угол). Перед этим совместите шаблон с игровой сеткой. Используйте жест щипка для увеличения и перетаскивание для точной установки отметок."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 6, bottom = 8))
@@ -318,12 +318,24 @@ class MainActivity : ComponentActivity() {
 
     private fun loadCaptureFrame(path: String) {
         val bitmap = BitmapFactory.decodeFile(path) ?: return
-        capturedFrame?.takeIf { it !== bitmap }?.recycle()
+        val oldFrame = capturedFrame
+        val dimensionsChanged = oldFrame != null &&
+            (oldFrame.width != bitmap.width || oldFrame.height != bitmap.height)
+        oldFrame?.takeIf { it !== bitmap }?.recycle()
         capturedFrame = bitmap
+        if (dimensionsChanged) {
+            boardAnalyzer.clear()
+            boardBaselineSaved = false
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().clear().apply()
+        }
         capturePreview.setFrame(bitmap)
         captureStatus.text = "Получен кадр Telegram: ${bitmap.width} × ${bitmap.height}"
         if (capturePreview.getCalibrationPoints() == null) {
-            calibrationStatus.text = "Получен кадр. Совместите шаблон с картой и выберите две крайние ячейки."
+            calibrationStatus.text = if (dimensionsChanged) {
+                "Размер окна изменился. Выполните калибровку заново."
+            } else {
+                "Получен кадр. Совместите шаблон с картой и выберите две крайние ячейки."
+            }
         }
         val hasCalibration = loadCalibration(withScreenOffset = false) != null
         saveCalibrationButton.isEnabled = capturePreview.getCalibrationPoints() != null
