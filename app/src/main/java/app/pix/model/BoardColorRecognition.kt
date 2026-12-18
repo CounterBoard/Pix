@@ -41,6 +41,9 @@ sealed interface PaletteRecognition {
         val residual: Double
     ) : PaletteRecognition
 
+    /** The untouched Pixel Battle canvas background, not a painted palette pixel. */
+    data object EmptyCanvas : PaletteRecognition
+
     data class Unknown(val nearestHex: String?, val distance: Double?) : PaletteRecognition
 }
 
@@ -54,7 +57,9 @@ object BoardColorRecognition {
 
     // A flat pixel center should be very close to the exact web palette value.
     private const val EXACT_DISTANCE_LIMIT = 8.0
+    private const val EMPTY_CANVAS_DISTANCE_LIMIT = 4.5
     private const val DARKENED_RESIDUAL_LIMIT = 8.0
+    private val emptyCanvasColor = RgbSample(7, 7, 16)
     private const val MIN_DARKENING_FACTOR = 0.45
     private const val MAX_DARKENING_FACTOR = 0.96
 
@@ -67,6 +72,14 @@ object BoardColorRecognition {
 
         if (exact.second <= EXACT_DISTANCE_LIMIT) {
             return PaletteRecognition.Exact(exact.first, exact.second)
+        }
+
+        // The screenshots show unpainted canvas as #070710. This is a blank
+        // board cell, not a selected/dimmed palette pixel. Keep it separate
+        // so near-black template cells can still be placed on untouched canvas.
+        val blankDistance = distance(sample, emptyCanvasColor)
+        if (blankDistance <= EMPTY_CANVAS_DISTANCE_LIMIT) {
+            return PaletteRecognition.EmptyCanvas
         }
 
         val darkenedCandidate = palette.mapNotNull { (hex, base) ->
@@ -128,6 +141,7 @@ enum class BoardVisualState {
 
 sealed interface StableCellColor {
     data class Known(val hex: String, val reusedPreviousFrame: Boolean) : StableCellColor
+    data object EmptyCanvas : StableCellColor
     data object NeedsCleanFrame : StableCellColor
     data class Unrecognized(val nearestHex: String?, val distance: Double?) : StableCellColor
 }
@@ -164,6 +178,8 @@ class StableBoardColorCache {
                     StableCellColor.Known(it, reusedPreviousFrame = true)
                 } ?: StableCellColor.NeedsCleanFrame
             }
+
+            PaletteRecognition.EmptyCanvas -> StableCellColor.EmptyCanvas
 
             is PaletteRecognition.Unknown -> {
                 stableColors[key]?.let {
