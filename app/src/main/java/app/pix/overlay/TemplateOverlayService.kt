@@ -482,6 +482,7 @@ class TemplateOverlayService : Service() {
         automationActive = false
         guardActive = false
         collapsed = false
+        guideTemporarilyHidden = false
         guideBitmap = null
     }
 
