@@ -98,8 +98,8 @@ object PixelArtProcessor {
 
         val cellWidth = max(1, right - left)
         val cellHeight = max(1, bottom - top)
-        val stepX = max(1, cellWidth / MAX_SAMPLES_PER_AXIS)
-        val stepY = max(1, cellHeight / MAX_SAMPLES_PER_AXIS)
+        val stepX = max(1, (cellWidth + MAX_SAMPLES_PER_AXIS - 1) / MAX_SAMPLES_PER_AXIS)
+        val stepY = max(1, (cellHeight + MAX_SAMPLES_PER_AXIS - 1) / MAX_SAMPLES_PER_AXIS)
 
         var red = 0L
         var green = 0L
