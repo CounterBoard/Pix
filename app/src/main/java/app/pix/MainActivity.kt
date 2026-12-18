@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var analyzeBoardButton: Button
 
     private val boardAnalyzer = BoardFrameAnalyzer()
+    private var boardBaselineSaved = false
     private var receiverRegistered = false
 
     private val imagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -321,10 +322,13 @@ class MainActivity : ComponentActivity() {
         capturedFrame = bitmap
         capturePreview.setFrame(bitmap)
         captureStatus.text = "Получен кадр Telegram: ${bitmap.width} × ${bitmap.height}"
-        calibrationStatus.text = "Кадр обновлён. Совместите шаблон с картой и выберите две крайние ячейки."
-        saveCalibrationButton.isEnabled = false
-        saveBaselineButton.isEnabled = false
-        analyzeBoardButton.isEnabled = false
+        if (capturePreview.getCalibrationPoints() == null) {
+            calibrationStatus.text = "Получен кадр. Совместите шаблон с картой и выберите две крайние ячейки."
+        }
+        val hasCalibration = loadCalibration(withScreenOffset = false) != null
+        saveCalibrationButton.isEnabled = capturePreview.getCalibrationPoints() != null
+        saveBaselineButton.isEnabled = hasCalibration
+        analyzeBoardButton.isEnabled = hasCalibration && boardBaselineSaved
     }
 
     private fun loadImage(uri: Uri) {
@@ -408,6 +412,7 @@ class MainActivity : ComponentActivity() {
                 .apply()
 
             boardAnalyzer.clear()
+            boardBaselineSaved = false
             saveBaselineButton.isEnabled = capturedFrame != null
             analyzeBoardButton.isEnabled = capturedFrame != null
             calibrationStatus.text = "Калибровка сохранена. Шаг сетки: %.2f × %.2f px. Смещение системной панели: %d px."
@@ -450,6 +455,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (boardAnalyzer.saveCleanReference(frame, calibration)) {
+            boardBaselineSaved = true
             analyzeBoardButton.isEnabled = true
             calibrationStatus.text = "Чистый кадр сохранён. Теперь можно проверять кадры; откройте палитру для проверки распознавания затемнения."
         } else {
@@ -474,13 +480,10 @@ class MainActivity : ComponentActivity() {
 
     private fun restoreCalibrationSummary() {
         val calibration = loadCalibration(withScreenOffset = false) ?: return
-        calibrationStatus = if (::calibrationStatus.isInitialized) {
-            calibrationStatus
-        } else {
-            return
-        }
-        calibrationStatus.text = "Сохранённая калибровка: шаг %.2f × %.2f px. При новом снимке точки нужно проверить ещё раз."
+        calibrationStatus.text = "Сохранённая калибровка: шаг %.2f × %.2f px. Получите новый кадр и проверьте совмещение."
             .format(calibration.stepX, calibration.stepY)
+        saveBaselineButton.isEnabled = capturedFrame != null
+        analyzeBoardButton.isEnabled = capturedFrame != null && boardBaselineSaved
     }
 
     private fun sectionTitle(title: String): TextView =
