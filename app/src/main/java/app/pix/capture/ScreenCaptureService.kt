@@ -98,6 +98,7 @@ class ScreenCaptureService : Service() {
         try {
             val manager = getSystemService(MediaProjectionManager::class.java)
             val activeProjection = manager.getMediaProjection(resultCode, resultData)
+                ?: error("Android не предоставил MediaProjection после подтверждения")
             projection = activeProjection
 
             workerThread = HandlerThread("PixScreenCapture").also { it.start() }
@@ -217,8 +218,8 @@ class ScreenCaptureService : Service() {
         val bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
         bitmap.setPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
 
-        val target = File(cacheDir, FRAME_FILE_NAME)
-        val temporary = File(cacheDir, "$FRAME_FILE_NAME.tmp")
+        val target = File(cacheDir, LAST_FRAME_FILE_NAME)
+        val temporary = File(cacheDir, "$LAST_FRAME_FILE_NAME.tmp")
         try {
             FileOutputStream(temporary).use { output ->
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output)
@@ -277,7 +278,7 @@ class ScreenCaptureService : Service() {
 
         private const val CHANNEL_ID = "pix_screen_capture"
         private const val NOTIFICATION_ID = 1602
-        private const val FRAME_FILE_NAME = "pix-latest-telegram-frame.jpg"
+        const val LAST_FRAME_FILE_NAME = "pix-latest-telegram-frame.jpg"
         private const val FRAME_INTERVAL_MS = 500L
     }
 }
