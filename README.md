@@ -15,7 +15,7 @@ Android companion app for preparing pixel-art templates and aligning them over T
 - Quantize pixels to the Pixel Battle 16-color palette.
 - Show a translucent floating template over another app. Its image is touch-through; a separate grip moves it.
 - Start a user-consented MediaProjection session. On Android 14+, the system picker lets the user choose app content; select Telegram rather than the entire display so Pix's overlay is excluded from captured frames.
-- Capture the selected app into an ImageReader, update a cached JPEG preview, and handle captured-content resize callbacks.
+- Capture the selected app into an ImageReader, update a cached JPEG preview, and handle captured-content resize and visibility callbacks. When Telegram is hidden behind Pix, the service preserves the last good frame instead of replacing it with a blank capture.
 - Calibrate the board from two tapped cell centers in the captured preview: the upper-left template cell and lower-right template cell. Pinch to zoom and drag to pan the preview before selecting the points.
 - Save the calibration transform and status-bar offset for later touch-coordinate mapping.
 - Analyze calibrated cell centers against the exact 16-color palette.
@@ -27,7 +27,7 @@ The supplied screenshots show a 4×4 palette window that dims the board behind i
 Pix therefore applies separate rules:
 
 - A clean reference frame is saved only when the user confirms that the palette is closed and no cell is selected.
-- A broad dim layer is detected from the median brightness ratio of up to 256 calibrated board samples. A single or small number of darkened cells cannot trigger the palette-open state.
+- A broad dim layer is detected from the median brightness ratio of up to 256 calibrated board samples, including the near-black canvas background visible in the supplied screenshots. A single or small number of darkened cells cannot trigger the palette-open state.
 - Frames classified as palette-open are not used to update cell colors.
 - A selected cell's darkened sample is classified separately from an exact palette color. The last clean cell color remains cached and is not overwritten.
 - The palette swatch lookup follows the screenshot's exact 4×4 arrangement.
