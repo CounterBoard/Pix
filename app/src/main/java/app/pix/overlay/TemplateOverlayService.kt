@@ -62,8 +62,22 @@ class TemplateOverlayService : Service() {
                 }
                 ACTION_AUTOMATION_STATUS -> {
                     val message = intent.getStringExtra(EXTRA_AUTOMATION_STATUS).orEmpty()
-                    automationStatus?.text = message
                     automationStatus?.contentDescription = message
+                    val captureCode = Regex("код (\\d+)").find(message)?.groupValues?.getOrNull(1)
+                    automationStatus?.text = when {
+                        captureCode != null -> "Захват: #$captureCode"
+                        message.startsWith("Pix остановил") -> "Ошибка Pix"
+                        message.startsWith("Не распознан") -> "Нет игры"
+                        message.startsWith("Готово") -> "Готово"
+                        else -> message
+                    }
+                    val isError = message.contains("ошиб", ignoreCase = true) ||
+                        message.contains("не разрешил", ignoreCase = true) ||
+                        message.contains("не распознан", ignoreCase = true) ||
+                        message.contains("отклонил", ignoreCase = true)
+                    automationStatus?.setTextColor(
+                        if (isError) 0xFFEF4444.toInt() else 0xFF22C55E.toInt()
+                    )
                 }
             }
         }
@@ -265,8 +279,14 @@ class TemplateOverlayService : Service() {
             setTextColor(0xFF22C55E.toInt())
             gravity = Gravity.CENTER_VERTICAL
             contentDescription = "Состояние Pix"
+            setOnClickListener {
+                val fullMessage = contentDescription?.toString().orEmpty()
+                if (fullMessage.isNotBlank()) {
+                    Toast.makeText(this@TemplateOverlayService, fullMessage, Toast.LENGTH_LONG).show()
+                }
+            }
         }
-        bar.addView(automationStatus, LinearLayout.LayoutParams(dp(82), dp(32)).apply {
+        bar.addView(automationStatus, LinearLayout.LayoutParams(dp(92), dp(32)).apply {
             marginStart = dp(4)
         })
 
