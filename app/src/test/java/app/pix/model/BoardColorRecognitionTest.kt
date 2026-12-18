@@ -24,6 +24,23 @@ class BoardColorRecognitionTest {
     }
 
     @Test
+    fun untouchedDarkCanvasIsRecognizedAsEmptyRatherThanDimmedPalettePixel() {
+        val result = BoardColorRecognition.recognize(RgbSample(7, 7, 16))
+        assertEquals(PaletteRecognition.EmptyCanvas, result)
+    }
+
+    @Test
+    fun blankCanvasIsNotStoredAsAPaintedPaletteColor() {
+        val cache = StableBoardColorCache()
+        val key = BoardCellKey(4, 9)
+        assertEquals(
+            StableCellColor.EmptyCanvas,
+            cache.observe(key, RgbSample(7, 7, 16), BoardVisualState.BOARD_READY)
+        )
+        assertEquals(null, cache.get(key))
+    }
+
+    @Test
     fun darkenedSelectedRedIsNotReclassifiedAsAnotherPaletteColor() {
         val red = RgbSample.fromHex("#EF4444")
         val darkened = RgbSample(
