@@ -155,8 +155,14 @@ object GameUiProfile {
             kotlin.math.abs(color.blue - 0x14) <= 20
     }
 
+    /**
+     * Identify the game by its stable ЦВЕТ control frame only.
+     * The selected-color swatch and the ПОСТАВИТЬ button both change color
+     * during normal use, so neither is a reliable screen-presence signal.
+     * Place-button readiness is checked separately by placeButtonReady().
+     */
     fun isPixelBattleScreen(bitmap: Bitmap): Boolean =
-        colorButtonVisible(bitmap) && placeButtonVisible(bitmap)
+        colorButtonVisible(bitmap)
 
     /**
      * Human-readable values from the actual captured frame. Shown when the
