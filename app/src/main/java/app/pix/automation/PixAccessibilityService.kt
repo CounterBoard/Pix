@@ -40,6 +40,10 @@ class PixAccessibilityService : AccessibilityService() {
     private var guideY = 0
     private var guideWidth = 0
     private var guideHeight = 0
+    private var controlX = -1
+    private var controlY = -1
+    private var controlWidth = 0
+    private var controlHeight = 0
     private var templateBitmap: Bitmap? = null
     private var nextCellRunnable: Runnable? = null
 
@@ -105,6 +109,10 @@ class PixAccessibilityService : AccessibilityService() {
         guideY = prefs.getInt(TemplateOverlayService.KEY_SCREEN_Y, -1)
         guideWidth = prefs.getInt(TemplateOverlayService.KEY_SCREEN_WIDTH, 0)
         guideHeight = prefs.getInt(TemplateOverlayService.KEY_SCREEN_HEIGHT, 0)
+        controlX = prefs.getInt(TemplateOverlayService.KEY_CONTROL_X, -1)
+        controlY = prefs.getInt(TemplateOverlayService.KEY_CONTROL_Y, -1)
+        controlWidth = prefs.getInt(TemplateOverlayService.KEY_CONTROL_WIDTH, 0)
+        controlHeight = prefs.getInt(TemplateOverlayService.KEY_CONTROL_HEIGHT, 0)
 
         if (gridWidth <= 0 || gridHeight <= 0 ||
             guideX < 0 || guideY < 0 ||
@@ -177,6 +185,13 @@ class PixAccessibilityService : AccessibilityService() {
             for (column in 0 until gridWidth) {
                 val point = cellCenter(column, row)
                 if (!GameUiProfile.isSafeBoardTap(point, size)) return false
+                if (controlX >= 0 && controlY >= 0 && controlWidth > 0 && controlHeight > 0) {
+                    val overlapsControls = point.x >= controlX &&
+                        point.x <= controlX + controlWidth &&
+                        point.y >= controlY &&
+                        point.y <= controlY + controlHeight
+                    if (overlapsControls) return false
+                }
             }
         }
         return true
