@@ -156,7 +156,7 @@ class BoardFrameAnalyzer {
     companion object {
         private const val MAX_REFERENCE_POINTS = 256
         private const val MIN_DIMMING_SAMPLES = 12
-        private const val MIN_REFERENCE_LUMA = 30.0
+        private const val MIN_REFERENCE_LUMA = 4.0
         private const val DIMMED_SAMPLE_RATIO = 0.84
         private const val MEDIAN_DIMMING_RATIO = 0.82
         private const val MIN_DIMMED_FRACTION = 0.65
