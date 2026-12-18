@@ -1,0 +1,178 @@
+package app.pix.automation
+
+import android.graphics.Bitmap
+import android.graphics.RectF
+import app.pix.model.PaletteGrid
+import app.pix.model.RgbSample
+import kotlin.math.abs
+
+/**
+ * Coordinate profile read from the two supplied 709×1779 Pixel Battle screenshots.
+ *
+ * Coordinates are scaled to the current display dimensions. Only board cells in
+ * the central play area are tappable; all game controls, Telegram chrome,
+ * left-side tools, online counter, bottom controls, and system navigation are
+ * explicitly excluded from board taps.
+ */
+object GameUiProfile {
+    const val REFERENCE_WIDTH = 709f
+    const val REFERENCE_HEIGHT = 1779f
+
+    private const val BOARD_LEFT = 90f
+    private const val BOARD_TOP = 366f
+    private const val BOARD_RIGHT = 708f
+    private const val BOARD_BOTTOM = 1233f
+
+    private const val COLOR_BUTTON_X = 111f
+    private const val COLOR_BUTTON_Y = 1294f
+
+    private const val PLACE_BUTTON_X = 591f
+    private const val PLACE_BUTTON_Y = 1294f
+
+    private const val PALETTE_CLOSE_X = 646f
+    private const val PALETTE_CLOSE_Y = 1037f
+
+    private val swatchCentersX = floatArrayOf(105f, 271f, 437f, 604f)
+    private val swatchCentersY = floatArrayOf(1130f, 1218f, 1307f, 1395f)
+
+    data class ScreenPoint(val x: Float, val y: Float) {
+        fun roundedX() = x.toInt()
+        fun roundedY() = y.toInt()
+    }
+
+    data class ScreenSize(val width: Int, val height: Int)
+
+    fun colorButton(size: ScreenSize) = point(COLOR_BUTTON_X, COLOR_BUTTON_Y, size)
+    fun placeButton(size: ScreenSize) = point(PLACE_BUTTON_X, PLACE_BUTTON_Y, size)
+    fun paletteClose(size: ScreenSize) = point(PALETTE_CLOSE_X, PALETTE_CLOSE_Y, size)
+
+    fun swatch(hex: String, size: ScreenSize): ScreenPoint? {
+        val position = PaletteGrid.position(hex) ?: return null
+        return point(
+            swatchCentersX[position.column],
+            swatchCentersY[position.row],
+            size
+        )
+    }
+
+    fun boardPoint(x: Int, y: Int, width: Int, height: Int, size: ScreenSize): ScreenPoint? {
+        require(width > 0 && height > 0)
+        if (x !in 0 until width || y !in 0 until height) return null
+
+        val refX = x.toFloat() / width * REFERENCE_WIDTH
+        val refY = y.toFloat() / height * REFERENCE_HEIGHT
+
+        // This is the usable canvas area only. Side tools and all fixed UI bars
+        // live outside it and must never receive automated board taps.
+        if (refX < BOARD_LEFT || refX > BOARD_RIGHT ||
+            refY < BOARD_TOP || refY > BOARD_BOTTOM
+        ) return null
+
+        return point(refX, refY, size)
+    }
+
+    fun isSafeBoardTap(point: ScreenPoint, size: ScreenSize): Boolean {
+        val refX = point.x / size.width * REFERENCE_WIDTH
+        val refY = point.y / size.height * REFERENCE_HEIGHT
+        return refX in BOARD_LEFT..BOARD_RIGHT && refY in BOARD_TOP..BOARD_BOTTOM
+    }
+
+    fun paletteOpen(bitmap: Bitmap): Boolean {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return false
+        var matches = 0
+        var samples = 0
+
+        for (row in 0 until 4) {
+            for (column in 0 until 4) {
+                val point = point(
+                    swatchCentersX[column],
+                    swatchCentersY[row],
+                    ScreenSize(bitmap.width, bitmap.height)
+                )
+                val sample = sample(bitmap, point) ?: continue
+                val expectedHex = PaletteGrid.colorAt(row, column) ?: continue
+                val expected = RgbSample.fromHex(expectedHex)
+                val distance = colorDistance(sample, expected)
+                samples++
+                if (distance <= SWATCH_COLOR_TOLERANCE) matches++
+            }
+        }
+
+        return samples >= 14 && matches >= MIN_SWATCH_MATCHES
+    }
+
+    fun colorButtonVisible(bitmap: Bitmap): Boolean {
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val rect = RectF(
+            scaleX(18f, size), scaleY(1256f, size),
+            scaleX(204f, size), scaleY(1332f, size)
+        )
+        return brightBorderCoverage(bitmap, rect) >= BUTTON_BORDER_COVERAGE
+    }
+
+    fun placeButtonVisible(bitmap: Bitmap): Boolean {
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val center = placeButton(size)
+        val sample = sample(bitmap, center) ?: return false
+        return sample.red >= 150 && sample.green <= 65 && sample.blue <= 75
+    }
+
+    fun isPixelBattleScreen(bitmap: Bitmap): Boolean =
+        colorButtonVisible(bitmap) && placeButtonVisible(bitmap)
+
+    private fun point(x: Float, y: Float, size: ScreenSize) =
+        ScreenPoint(scaleX(x, size), scaleY(y, size))
+
+    private fun scaleX(value: Float, size: ScreenSize) =
+        value / REFERENCE_WIDTH * size.width
+
+    private fun scaleY(value: Float, size: ScreenSize) =
+        value / REFERENCE_HEIGHT * size.height
+
+    private fun sample(bitmap: Bitmap, point: ScreenPoint): RgbSample? {
+        val x = point.x.toInt()
+        val y = point.y.toInt()
+        if (x !in 0 until bitmap.width || y !in 0 until bitmap.height) return null
+        val color = bitmap.getPixel(x, y)
+        return RgbSample(
+            android.graphics.Color.red(color),
+            android.graphics.Color.green(color),
+            android.graphics.Color.blue(color)
+        )
+    }
+
+    private fun colorDistance(a: RgbSample, b: RgbSample): Double {
+        val dr = a.red - b.red
+        val dg = a.green - b.green
+        val db = a.blue - b.blue
+        return kotlin.math.sqrt(0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db)
+    }
+
+    private fun brightBorderCoverage(bitmap: Bitmap, rect: RectF): Double {
+        val left = rect.left.toInt().coerceIn(0, bitmap.width - 1)
+        val right = rect.right.toInt().coerceIn(0, bitmap.width - 1)
+        val top = rect.top.toInt().coerceIn(0, bitmap.height - 1)
+        val bottom = rect.bottom.toInt().coerceIn(0, bitmap.height - 1)
+        val points = ArrayList<Pair<Int, Int>>()
+        for (step in 0..8) {
+            val fx = step / 8f
+            val x = (left + (right - left) * fx).toInt()
+            val y = (top + (bottom - top) * fx).toInt()
+            points += x to top
+            points += x to bottom
+            points += left to y
+            points += right to y
+        }
+        val matches = points.count { (x, y) ->
+            val color = bitmap.getPixel(x, y)
+            android.graphics.Color.red(color) > 180 &&
+                android.graphics.Color.green(color) > 180 &&
+                android.graphics.Color.blue(color) > 180
+        }
+        return matches.toDouble() / points.size
+    }
+
+    private const val SWATCH_COLOR_TOLERANCE = 48.0
+    private const val MIN_SWATCH_MATCHES = 12
+    private const val BUTTON_BORDER_COVERAGE = 0.42
+}
