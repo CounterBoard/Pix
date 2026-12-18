@@ -5,6 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -20,7 +23,6 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -41,6 +43,36 @@ class TemplateOverlayService : Service() {
     private var guideAlpha = 0.48f
     private var lockButton: TextView? = null
     private var opacityButton: TextView? = null
+    private var guideTemporarilyHidden = false
+
+    private val guideVisibilityReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                ACTION_HIDE_GUIDE -> {
+                    guideTemporarilyHidden = true
+                    guideView?.visibility = View.INVISIBLE
+                }
+                ACTION_SHOW_GUIDE -> {
+                    guideTemporarilyHidden = false
+                    guideView?.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val filter = IntentFilter().apply {
+            addAction(ACTION_HIDE_GUIDE)
+            addAction(ACTION_SHOW_GUIDE)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(guideVisibilityReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(guideVisibilityReceiver, filter)
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!Settings.canDrawOverlays(this)) {
@@ -319,7 +351,7 @@ class TemplateOverlayService : Service() {
         isClickable = true
     }
 
-    private fun buttonParams() = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+    private fun buttonParams() = LinearLayout.LayoutParams(dp(30), dp(34)).apply {
         marginStart = dp(2)
         marginEnd = dp(2)
     }
@@ -328,6 +360,7 @@ class TemplateOverlayService : Service() {
         (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(guideVisibilityReceiver) }
         removeWindows()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
@@ -339,6 +372,8 @@ class TemplateOverlayService : Service() {
         const val EXTRA_IMAGE_PATH = "app.pix.extra.IMAGE_PATH"
         const val EXTRA_GRID_WIDTH = "app.pix.extra.GRID_WIDTH"
         const val EXTRA_GRID_HEIGHT = "app.pix.extra.GRID_HEIGHT"
+        const val ACTION_HIDE_GUIDE = "app.pix.overlay.HIDE_GUIDE"
+        const val ACTION_SHOW_GUIDE = "app.pix.overlay.SHOW_GUIDE"
 
         const val PREFS_NAME = "pix_overlay_state"
         const val KEY_GRID_WIDTH = "grid_width"
