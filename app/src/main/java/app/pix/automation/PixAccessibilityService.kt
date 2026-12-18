@@ -221,8 +221,7 @@ class PixAccessibilityService : AccessibilityService() {
             val point = cellCenter(cellX, cellY)
             if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) {
                 screen.recycle()
-                skippedCells++
-                finishCellAndScheduleNext()
+                skipCurrentCell()
                 return@captureWithGuideHidden
             }
 
@@ -390,6 +389,18 @@ class PixAccessibilityService : AccessibilityService() {
         onSelected: () -> Unit
     ) {
         tap(point, onSelected)
+    }
+
+    private fun skipCurrentCell() {
+        skippedCells++
+        currentCell++
+        currentPhase = CellPhase.CHECK_CELL
+        pendingTargetHex = null
+        saveProgressState()
+        getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
+            .putInt(PROGRESS_CELL, currentCell)
+            .apply()
+        handler.post { processNextCell() }
     }
 
     private fun finishCellAndScheduleNext() {
