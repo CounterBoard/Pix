@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameUiProfileTest {
-    private val referenceSize = GameUiProfile.ScreenSize(709, 1779)
+    private val referenceSize = GameUiProfile.ScreenSize(709, 1536)
 
     @Test
     fun mapsColorAndPlaceButtonsToScreenshotCoordinates() {
@@ -38,6 +38,7 @@ class GameUiProfileTest {
         assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.colorButton(referenceSize), referenceSize))
         assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.placeButton(referenceSize), referenceSize))
         assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.ScreenPoint(350f, 1500f), referenceSize))
+        assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.ScreenPoint(200f, 1180f), referenceSize))
     }
 
     @Test
