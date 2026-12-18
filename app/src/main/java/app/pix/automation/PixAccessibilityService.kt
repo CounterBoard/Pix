@@ -398,7 +398,6 @@ class PixAccessibilityService : AccessibilityService() {
 
         captureWithGuideHidden { screen ->
             val isReady = GameUiProfile.placeButtonReady(screen)
-            val colorInfo = if (polls % 5 == 0) GameUiProfile.diagnostics(screen) else null
             screen.recycle()
 
             when {
