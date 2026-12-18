@@ -61,6 +61,7 @@ class PixAccessibilityService : AccessibilityService() {
         val filter = IntentFilter().apply {
             addAction(ACTION_START_DRAW)
             addAction(ACTION_STOP_DRAW)
+            addAction(ACTION_TOGGLE_GUARD)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(commandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
