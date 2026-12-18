@@ -44,6 +44,7 @@ class TemplateOverlayService : Service() {
     private var guideAlpha = 0.48f
     private var lockButton: TextView? = null
     private var opacityButton: TextView? = null
+    private var automationStatus: TextView? = null
     private var guideTemporarilyHidden = false
 
     private val guideVisibilityReceiver = object : BroadcastReceiver() {
@@ -59,6 +60,11 @@ class TemplateOverlayService : Service() {
                     guideView?.visibility = View.VISIBLE
                     controlBar?.visibility = View.VISIBLE
                 }
+                ACTION_AUTOMATION_STATUS -> {
+                    val message = intent.getStringExtra(EXTRA_AUTOMATION_STATUS).orEmpty()
+                    automationStatus?.text = message
+                    automationStatus?.contentDescription = message
+                }
             }
         }
     }
@@ -68,6 +74,7 @@ class TemplateOverlayService : Service() {
         val filter = IntentFilter().apply {
             addAction(ACTION_HIDE_GUIDE)
             addAction(ACTION_SHOW_GUIDE)
+            addAction(ACTION_AUTOMATION_STATUS)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(guideVisibilityReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -250,6 +257,19 @@ class TemplateOverlayService : Service() {
             setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_STOP_DRAW) }
         }, buttonParams())
 
+        automationStatus = TextView(this).apply {
+            text = "Готов"
+            textSize = 10f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(0xFF22C55E.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            contentDescription = "Состояние Pix"
+        }
+        bar.addView(automationStatus, LinearLayout.LayoutParams(dp(82), dp(32)).apply {
+            marginStart = dp(4)
+        })
+
         return bar
     }
 
@@ -357,6 +377,7 @@ class TemplateOverlayService : Service() {
         controlParams = null
         lockButton = null
         opacityButton = null
+        automationStatus = null
         guideBitmap = null
     }
 
@@ -396,6 +417,8 @@ class TemplateOverlayService : Service() {
         const val EXTRA_GRID_HEIGHT = "app.pix.extra.GRID_HEIGHT"
         const val ACTION_HIDE_GUIDE = "app.pix.overlay.HIDE_GUIDE"
         const val ACTION_SHOW_GUIDE = "app.pix.overlay.SHOW_GUIDE"
+        const val ACTION_AUTOMATION_STATUS = "app.pix.overlay.AUTOMATION_STATUS"
+        const val EXTRA_AUTOMATION_STATUS = "app.pix.overlay.EXTRA_AUTOMATION_STATUS"
 
         const val PREFS_NAME = "pix_overlay_state"
         const val KEY_GRID_WIDTH = "grid_width"
