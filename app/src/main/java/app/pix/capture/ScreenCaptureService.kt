@@ -37,6 +37,7 @@ class ScreenCaptureService : Service() {
     private var workerHandler: Handler? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var lastFrameAt = 0L
+    @Volatile private var capturedContentVisible = true
     private var captureWidth = 0
     private var captureHeight = 0
     private var densityDpi = 0
@@ -123,6 +124,15 @@ class ScreenCaptureService : Service() {
                     stopSelf()
                 }
 
+                override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                    capturedContentVisible = isVisible
+                    sendBroadcast(
+                        Intent(ACTION_CAPTURE_VISIBILITY)
+                            .setPackage(packageName)
+                            .putExtra(EXTRA_CONTENT_VISIBLE, isVisible)
+                    )
+                }
+
                 override fun onCapturedContentResize(width: Int, height: Int) {
                     if (width > 0 && height > 0 &&
                         (width != captureWidth || height != captureHeight)
@@ -165,6 +175,8 @@ class ScreenCaptureService : Service() {
                 } ?: return@setOnImageAvailableListener
 
                 image.use {
+                    // Keep the last good Telegram frame while the selected app is hidden.
+                    if (!capturedContentVisible) return@use
                     // Ignore intermediate frames to avoid unnecessary image processing and writes.
                     if (now - lastFrameAt < FRAME_INTERVAL_MS) return@use
                     lastFrameAt = now
@@ -267,6 +279,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_FRAME_AVAILABLE = "app.pix.capture.FRAME_AVAILABLE"
         const val ACTION_CAPTURE_STOPPED = "app.pix.capture.CAPTURE_STOPPED"
         const val ACTION_CAPTURE_ERROR = "app.pix.capture.CAPTURE_ERROR"
+        const val ACTION_CAPTURE_VISIBILITY = "app.pix.capture.CAPTURE_VISIBILITY"
         const val ACTION_STOP = "app.pix.capture.STOP"
 
         const val EXTRA_RESULT_CODE = "app.pix.capture.RESULT_CODE"
@@ -275,6 +288,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_FRAME_WIDTH = "app.pix.capture.FRAME_WIDTH"
         const val EXTRA_FRAME_HEIGHT = "app.pix.capture.FRAME_HEIGHT"
         const val EXTRA_ERROR_MESSAGE = "app.pix.capture.ERROR_MESSAGE"
+        const val EXTRA_CONTENT_VISIBLE = "app.pix.capture.CONTENT_VISIBLE"
 
         private const val CHANNEL_ID = "pix_screen_capture"
         private const val NOTIFICATION_ID = 1602
