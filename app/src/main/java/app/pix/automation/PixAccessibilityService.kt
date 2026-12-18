@@ -524,7 +524,7 @@ class PixAccessibilityService : AccessibilityService() {
             nextCellRunnable = Runnable {
                 nextCellRunnable = null
                 processNextCell()
-            }.also { handler.postDelayed(it, GUARD_CYCLE_DELAY_MS) }
+            }.also { handler.post(it) }
         }
     }
 
@@ -643,7 +643,7 @@ class PixAccessibilityService : AccessibilityService() {
                 nextCellRunnable = Runnable {
                     nextCellRunnable = null
                     processNextCell()
-                }.also { handler.postDelayed(it, GUARD_CYCLE_DELAY_MS) }
+                }.also { handler.post(it) }
             } else {
                 guardPassActive = true
                 currentCell = guardMismatchCells.removeFirst()
@@ -716,7 +716,7 @@ class PixAccessibilityService : AccessibilityService() {
 
                     override fun onFailure(errorCode: Int) {
                         if (errorCode == 3 && retryAttempt < MAX_SCREENSHOT_RETRIES) {
-                            toast("Android просит увеличить интервал захвата. Повтор ${retryAttempt + 1}/$MAX_SCREENSHOT_RETRIES…")
+                            publishAutomationStatus("Android ограничил частоту снимков. Повтор ${retryAttempt + 1}/$MAX_SCREENSHOT_RETRIES…")
                             handler.postDelayed({
                                 requestScreenshotWithRetry(callback, retryAttempt + 1)
                             }, SCREENSHOT_RETRY_DELAY_MS)
@@ -865,7 +865,6 @@ class PixAccessibilityService : AccessibilityService() {
         private const val UI_SETTLE_MS = 180L
         private const val TAP_DURATION_MS = 65L
         private const val PLACE_BUTTON_POLL_INTERVAL_MS = 1_000L
-        private const val GUARD_CYCLE_DELAY_MS = 2_000L
         private const val MAX_PLACE_BUTTON_POLLS = 120
         private const val MAX_SCREENSHOT_RETRIES = 5
         private const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
