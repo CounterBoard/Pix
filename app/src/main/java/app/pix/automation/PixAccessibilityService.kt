@@ -344,10 +344,6 @@ class PixAccessibilityService : AccessibilityService() {
             val placeVisible = GameUiProfile.placeButtonVisible(screen)
             screen.recycle()
 
-            if (!isTelegram) {
-                pauseDrawing("Telegram потерял фокус. Расстановка остановлена.")
-                return@captureWithGuideHidden
-            }
             if (paletteStillOpen) {
                 tap(GameUiProfile.paletteClose(size)) {
                     handler.postDelayed({
@@ -364,7 +360,6 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun verifyPlaceAndTap(size: GameUiProfile.ScreenSize) {
         captureWithGuideHidden { screen ->
-            val isTelegram = isTelegramForeground()
             val paletteStillOpen = GameUiProfile.paletteOpen(screen)
             val placeVisible = GameUiProfile.placeButtonVisible(screen)
             screen.recycle()
