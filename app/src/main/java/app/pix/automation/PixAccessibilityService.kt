@@ -431,41 +431,74 @@ class PixAccessibilityService : AccessibilityService() {
                 sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
                 return@postDelayed
             }
-            try {
-                takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    mainExecutor,
-                    object : TakeScreenshotCallback {
-                        override fun onSuccess(screenshot: ScreenshotResult) {
-                            val buffer: HardwareBuffer = screenshot.hardwareBuffer
-                            val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
-                            val bitmap = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
-                            buffer.close()
-                            sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
-                            if (bitmap == null) {
-                                pauseDrawing("Не удалось прочитать экран Pixel Battle.")
-                            } else {
-                                try {
-                                    callback(bitmap)
-                                } catch (error: Exception) {
-                                    // Never let an unexpected processing exception silently
-                                    // terminate the accessibility service after the overlay blink.
-                                    pauseDrawing("Pix остановил запуск из-за ошибки обработки кадра: ${error.message ?: error.javaClass.simpleName}")
-                                }
+            requestScreenshotWithRetry(callback, 0)
+        }, GUIDE_HIDE_DELAY_MS)
+    }
+
+    /**
+     * Android reports ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT (3) when
+     * consecutive AccessibilityService screenshots are requested too close
+     * together. Retry that specific transient error instead of stopping Pix.
+     * Keep the guide hidden while waiting so it cannot contaminate the sample.
+     */
+    private fun requestScreenshotWithRetry(
+        callback: (Bitmap) -> Unit,
+        retryAttempt: Int
+    ) {
+        if (!running || paused) {
+            sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
+            return
+        }
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val buffer: HardwareBuffer = screenshot.hardwareBuffer
+                        val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                        val bitmap = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                        buffer.close()
+                        sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
+                        if (bitmap == null) {
+                            pauseDrawing("Не удалось прочитать экран Pixel Battle.")
+                        } else {
+                            try {
+                                callback(bitmap)
+                            } catch (error: Exception) {
+                                bitmap.recycle()
+                                pauseDrawing("Pix остановил запуск из-за ошибки обработки кадра: ${error.message ?: error.javaClass.simpleName}")
                             }
                         }
+                    }
 
-                        override fun onFailure(errorCode: Int) {
+                    override fun onFailure(errorCode: Int) {
+                        if (errorCode == 3 && retryAttempt < MAX_SCREENSHOT_RETRIES) {
+                            toast("Android просит увеличить интервал захвата. Повтор ${retryAttempt + 1}/$MAX_SCREENSHOT_RETRIES…")
+                            handler.postDelayed({
+                                requestScreenshotWithRetry(callback, retryAttempt + 1)
+                            }, SCREENSHOT_RETRY_DELAY_MS)
+                        } else {
                             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
-                            pauseDrawing("Android не разрешил проверить экран (код $errorCode).")
+                            val reason = if (errorCode == 3) {
+                                "Android продолжает ограничивать частоту захвата после $MAX_SCREENSHOT_RETRIES повторов."
+                            } else {
+                                "Android не разрешил проверить экран (код $errorCode)."
+                            }
+                            pauseDrawing(reason)
                         }
                     }
-                )
-            } catch (error: Exception) {
-                sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
-                pauseDrawing("Ошибка чтения экрана: ${error.message}")
-            }
-        }, GUIDE_HIDE_DELAY_MS)
+                }
+            )
+        } catch (error: Exception) {
+            sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
+            pauseDrawing("Ошибка чтения экрана: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private companion object ScreenshotCapturePolicy {
+        const val MAX_SCREENSHOT_RETRIES = 5
+        const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
     }
 
     private fun tap(point: GameUiProfile.ScreenPoint, onComplete: () -> Unit) {
