@@ -66,12 +66,18 @@ object BoardColorRecognition {
     private val palette = paletteHex.map { it to RgbSample.fromHex(it) }
 
     fun recognize(sample: RgbSample): PaletteRecognition {
-        val exact = palette
-            .map { (hex, rgb) -> hex to distance(sample, rgb) }
-            .minBy { it.second }
+        var nearestHex = palette.first().first
+        var nearestDistance = Double.POSITIVE_INFINITY
+        for ((hex, rgb) in palette) {
+            val candidateDistance = distance(sample, rgb)
+            if (candidateDistance < nearestDistance) {
+                nearestHex = hex
+                nearestDistance = candidateDistance
+            }
+        }
 
-        if (exact.second <= EXACT_DISTANCE_LIMIT) {
-            return PaletteRecognition.Exact(exact.first, exact.second)
+        if (nearestDistance <= EXACT_DISTANCE_LIMIT) {
+            return PaletteRecognition.Exact(nearestHex, nearestDistance)
         }
 
         // The screenshots show unpainted canvas as #070710. This is a blank
@@ -82,15 +88,16 @@ object BoardColorRecognition {
             return PaletteRecognition.EmptyCanvas
         }
 
-        val darkenedCandidate = palette.mapNotNull { (hex, base) ->
+        var darkenedHex: String? = null
+        var darkenedFactor = 0.0
+        var darkenedResidual = Double.POSITIVE_INFINITY
+        for ((hex, base) in palette) {
             val baseLength = dot(base, base)
-            if (baseLength == 0.0) return@mapNotNull null
+            if (baseLength == 0.0) continue
 
             // Least-squares scalar: observed ~= base * factor.
             val factor = (dot(sample, base) / baseLength).coerceIn(0.0, 1.0)
-            if (factor !in MIN_DARKENING_FACTOR..MAX_DARKENING_FACTOR) {
-                return@mapNotNull null
-            }
+            if (factor !in MIN_DARKENING_FACTOR..MAX_DARKENING_FACTOR) continue
 
             val predicted = RgbSample(
                 (base.red * factor).toInt().coerceIn(0, 255),
@@ -98,16 +105,18 @@ object BoardColorRecognition {
                 (base.blue * factor).toInt().coerceIn(0, 255)
             )
             val residual = distance(sample, predicted)
-            if (residual <= DARKENED_RESIDUAL_LIMIT) {
-                PaletteRecognition.Darkened(hex, factor, residual)
-            } else {
-                null
+            if (residual <= DARKENED_RESIDUAL_LIMIT && residual < darkenedResidual) {
+                darkenedHex = hex
+                darkenedFactor = factor
+                darkenedResidual = residual
             }
-        }.minByOrNull {
-            (it as PaletteRecognition.Darkened).residual
         }
 
-        return darkenedCandidate ?: PaletteRecognition.Unknown(exact.first, exact.second)
+        return if (darkenedHex != null) {
+            PaletteRecognition.Darkened(darkenedHex, darkenedFactor, darkenedResidual)
+        } else {
+            PaletteRecognition.Unknown(nearestHex, nearestDistance)
+        }
     }
 
     private fun dot(a: RgbSample, b: RgbSample): Double =
