@@ -496,11 +496,6 @@ class PixAccessibilityService : AccessibilityService() {
         }
     }
 
-    private companion object ScreenshotCapturePolicy {
-        const val MAX_SCREENSHOT_RETRIES = 5
-        const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
-    }
-
     private fun tap(point: GameUiProfile.ScreenPoint, onComplete: () -> Unit) {
         if (!running || paused) return
         val path = Path().apply { moveTo(point.x, point.y) }
@@ -615,6 +610,8 @@ class PixAccessibilityService : AccessibilityService() {
         private const val UI_SETTLE_MS = 260L
         private const val TAP_DURATION_MS = 75L
         private const val PIXEL_INTERVAL_MS = 5_000L
+        private const val MAX_SCREENSHOT_RETRIES = 5
+        private const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
     }
 
     private enum class CellPhase(val value: Int) {
