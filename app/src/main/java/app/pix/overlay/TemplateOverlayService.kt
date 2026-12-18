@@ -423,7 +423,11 @@ class TemplateOverlayService : Service() {
         private val columns: Int,
         private val rows: Int
     ) : View(context) {
-        private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        // Keep palette-colored blocks crisp; bilinear filtering would blend
+        // neighbouring cells and introduce colors not present in the game palette.
+        private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            isFilterBitmap = false
+        }
         private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0x55FFFFFF
             strokeWidth = 1f
