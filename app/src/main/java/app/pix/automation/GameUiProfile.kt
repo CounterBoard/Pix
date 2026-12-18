@@ -40,7 +40,36 @@ object GameUiProfile {
         fun roundedY() = y.toInt()
     }
 
+    data class ScreenRect(val left: Int, val top: Int, val width: Int, val height: Int)
     data class ScreenSize(val width: Int, val height: Int)
+
+    fun initialGuideRect(
+        imageWidth: Int,
+        imageHeight: Int,
+        size: ScreenSize
+    ): ScreenRect {
+        require(imageWidth > 0 && imageHeight > 0)
+        val safeLeft = scaleX(BOARD_LEFT, size)
+        val safeTop = scaleY(BOARD_TOP, size)
+        val safeRight = scaleX(BOARD_RIGHT, size)
+        val safeBottom = scaleY(BOARD_BOTTOM, size)
+        val maxWidth = (safeRight - safeLeft) * 0.84f
+        val maxHeight = (safeBottom - safeTop) * 0.84f
+
+        var width = maxWidth
+        var height = width * imageHeight / imageWidth
+        if (height > maxHeight) {
+            height = maxHeight
+            width = height * imageWidth / imageHeight
+        }
+
+        return ScreenRect(
+            left = ((safeLeft + safeRight - width) / 2f).toInt(),
+            top = ((safeTop + safeBottom - height) / 2f).toInt(),
+            width = width.toInt().coerceAtLeast(1),
+            height = height.toInt().coerceAtLeast(1)
+        )
+    }
 
     fun colorButton(size: ScreenSize) = point(COLOR_BUTTON_X, COLOR_BUTTON_Y, size)
     fun placeButton(size: ScreenSize) = point(PLACE_BUTTON_X, PLACE_BUTTON_Y, size)
@@ -112,8 +141,7 @@ object GameUiProfile {
 
     fun placeButtonVisible(bitmap: Bitmap): Boolean {
         val size = ScreenSize(bitmap.width, bitmap.height)
-        val center = placeButton(size)
-        val sample = sample(bitmap, center) ?: return false
+        val sample = sample(bitmap, point(505f, 1294f, size)) ?: return false
         return sample.red >= 150 && sample.green <= 65 && sample.blue <= 75
     }
 
