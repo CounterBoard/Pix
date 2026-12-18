@@ -51,6 +51,8 @@ All screenshot coordinates are scaled from the reference image to the captured d
 - A mismatched cell is selected, the ЦВЕТ button is opened, the correct swatch is chosen, the palette is closed if it remains open, and ПОСТАВИТЬ is pressed.
 - Pix waits five seconds between processed cells. Already-correct cells are skipped.
 - Progress is saved by cell index and the current interaction phase. Pause pauses and Start resumes without re-reading a cell that Pix already selected; Stop stops and resets progress.
+- The floating toolbar now shows a persistent status label. If screen recognition fails, the toast includes captured dimensions plus measured samples for the Цвет border and ПОСТАВИТЬ button, so the exact mismatch can be diagnosed on-device.
+- Unexpected exceptions in a captured-frame callback are caught and displayed as a Pix status instead of silently killing the automation callback.
 
 ## Permissions
 
