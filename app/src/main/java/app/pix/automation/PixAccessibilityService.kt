@@ -32,6 +32,8 @@ class PixAccessibilityService : AccessibilityService() {
     private var running = false
     private var paused = false
     private var currentCell = 0
+    private var currentPhase = CellPhase.CHECK_CELL
+    private var pendingTargetHex: String? = null
     private var gridWidth = 0
     private var gridHeight = 0
     private var guideX = 0
@@ -123,6 +125,11 @@ class PixAccessibilityService : AccessibilityService() {
 
         val progress = getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE)
         currentCell = progress.getInt(PROGRESS_CELL, 0).coerceIn(0, gridWidth * gridHeight)
+        currentPhase = CellPhase.from(progress.getInt(PROGRESS_PHASE, CellPhase.CHECK_CELL.value))
+        pendingTargetHex = progress.getString(PROGRESS_TARGET_HEX, null)
+        if (currentPhase != CellPhase.CHECK_CELL && pendingTargetHex.isNullOrBlank()) {
+            currentPhase = CellPhase.CHECK_CELL
+        }
         running = true
         paused = false
         toast("Pix проверяет интерфейс Pixel Battle…")
@@ -131,15 +138,22 @@ class PixAccessibilityService : AccessibilityService() {
                 screen.recycle()
                 return@captureWithGuideHidden
             }
-            if (!GameUiProfile.isPixelBattleScreen(screen)) {
+            val isPaletteOpen = GameUiProfile.paletteOpen(screen)
+            if (!isPaletteOpen && !GameUiProfile.isPixelBattleScreen(screen)) {
                 screen.recycle()
                 pauseDrawing("Не удалось распознать кнопку «Цвет» и «ПОСТАВИТЬ». Откройте Pixel Battle.")
                 return@captureWithGuideHidden
             }
-            if (GameUiProfile.paletteOpen(screen)) {
+            if (currentPhase == CellPhase.CHECK_CELL && isPaletteOpen) {
                 screen.recycle()
                 pauseDrawing("Сначала закройте палитру в Pixel Battle.")
                 return@captureWithGuideHidden
+            }
+            if (currentPhase == CellPhase.PALETTE_OPEN && !isPaletteOpen &&
+                GameUiProfile.placeButtonVisible(screen)
+            ) {
+                currentPhase = CellPhase.COLOR_CHOSEN
+                saveProgressState()
             }
             val safe = validateAllCellPositions(screen.width, screen.height)
             screen.recycle()
@@ -165,6 +179,10 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun processNextCell() {
         if (!running || paused) return
+        if (currentPhase != CellPhase.CHECK_CELL) {
+            continueCurrentCell()
+            return
+        }
         val total = gridWidth * gridHeight
         if (currentCell >= total) {
             running = false
@@ -228,15 +246,68 @@ class PixAccessibilityService : AccessibilityService() {
             if (currentHex.equals(targetHex, ignoreCase = true)) {
                 finishCellAndScheduleNext()
             } else {
+                pendingTargetHex = targetHex
+                currentPhase = CellPhase.BOARD_CELL_SELECTED
+                saveProgressState()
                 selectBoardCell(point) {
                     if (!running || paused) return@selectBoardCell
-                    tap(GameUiProfile.colorButton(size)) {
-                        handler.postDelayed({
-                            verifyPaletteThenChoose(targetHex, size)
-                        }, UI_SETTLE_MS)
-                    }
+                    openColorPicker(size)
                 }
             }
+        }
+    }
+
+    private fun continueCurrentCell() {
+        val targetHex = pendingTargetHex ?: run {
+            currentPhase = CellPhase.CHECK_CELL
+            saveProgressState()
+            processNextCell()
+            return
+        }
+        captureWithGuideHidden { screen ->
+            val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            val paletteOpen = GameUiProfile.paletteOpen(screen)
+            val gameScreen = GameUiProfile.isPixelBattleScreen(screen)
+            val placeVisible = GameUiProfile.placeButtonVisible(screen)
+            screen.recycle()
+
+            when (currentPhase) {
+                CellPhase.CHECK_CELL -> processNextCell()
+                CellPhase.BOARD_CELL_SELECTED -> {
+                    if (paletteOpen) {
+                        currentPhase = CellPhase.PALETTE_OPEN
+                        saveProgressState()
+                        verifyPaletteThenChoose(targetHex, size)
+                    } else if (gameScreen) {
+                        openColorPicker(size)
+                    } else {
+                        pauseDrawing("Не удалось определить состояние выбранной клетки.")
+                    }
+                }
+                CellPhase.PALETTE_OPEN -> {
+                    if (paletteOpen) {
+                        verifyPaletteThenChoose(targetHex, size)
+                    } else if (placeVisible) {
+                        currentPhase = CellPhase.COLOR_CHOSEN
+                        saveProgressState()
+                        closePaletteIfNeededThenPlace(size)
+                    } else {
+                        pauseDrawing("Палитра закрыта неожиданно. Проверьте игру и нажмите ▶.")
+                    }
+                }
+                CellPhase.COLOR_CHOSEN -> closePaletteIfNeededThenPlace(size)
+            }
+        }
+    }
+
+    private fun openColorPicker(size: GameUiProfile.ScreenSize) {
+        if (!running || paused) return
+        tap(GameUiProfile.colorButton(size)) {
+            currentPhase = CellPhase.PALETTE_OPEN
+            saveProgressState()
+            handler.postDelayed({
+                verifyPaletteThenChoose(pendingTargetHex ?: return@postDelayed, size)
+            }, UI_SETTLE_MS)
         }
     }
 
@@ -255,6 +326,8 @@ class PixAccessibilityService : AccessibilityService() {
                 return@captureWithGuideHidden
             }
             tap(swatch) {
+                currentPhase = CellPhase.COLOR_CHOSEN
+                saveProgressState()
                 handler.postDelayed({
                     closePaletteIfNeededThenPlace(size)
                 }, UI_SETTLE_MS)
@@ -311,6 +384,9 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun finishCellAndScheduleNext() {
         currentCell++
+        currentPhase = CellPhase.CHECK_CELL
+        pendingTargetHex = null
+        saveProgressState()
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
             .putInt(PROGRESS_CELL, currentCell)
             .apply()
@@ -413,10 +489,22 @@ class PixAccessibilityService : AccessibilityService() {
         paused = false
         cancelNext()
         currentCell = 0
+        currentPhase = CellPhase.CHECK_CELL
+        pendingTargetHex = null
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
             .putInt(PROGRESS_CELL, 0)
+            .putInt(PROGRESS_PHASE, CellPhase.CHECK_CELL.value)
+            .remove(PROGRESS_TARGET_HEX)
             .apply()
         toast("Расстановка остановлена. Прогресс сброшен.")
+    }
+
+    private fun saveProgressState() {
+        getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
+            .putInt(PROGRESS_CELL, currentCell)
+            .putInt(PROGRESS_PHASE, currentPhase.value)
+            .putString(PROGRESS_TARGET_HEX, pendingTargetHex)
+            .apply()
     }
 
     private fun cancelNext() {
@@ -435,12 +523,26 @@ class PixAccessibilityService : AccessibilityService() {
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
         const val PROGRESS_CELL = "current_cell"
+        const val PROGRESS_PHASE = "current_phase"
+        const val PROGRESS_TARGET_HEX = "pending_target_hex"
 
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
         private const val GUIDE_HIDE_DELAY_MS = 100L
         private const val UI_SETTLE_MS = 260L
         private const val TAP_DURATION_MS = 75L
         private const val PIXEL_INTERVAL_MS = 5_000L
+    }
+
+    private enum class CellPhase(val value: Int) {
+        CHECK_CELL(0),
+        BOARD_CELL_SELECTED(1),
+        PALETTE_OPEN(2),
+        COLOR_CHOSEN(3);
+
+        companion object {
+            fun from(value: Int): CellPhase =
+                entries.firstOrNull { it.value == value } ?: CHECK_CELL
+        }
     }
 
     private object BitmapFactoryCompat {
