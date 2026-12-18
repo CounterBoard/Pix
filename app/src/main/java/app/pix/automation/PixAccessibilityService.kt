@@ -37,6 +37,9 @@ class PixAccessibilityService : AccessibilityService() {
     private var pendingTargetHex: String? = null
     private var guardMode = false
     private var stopAfterCurrentCell = false
+    private var guardPassActive = false
+    private val guardMismatchCells = java.util.ArrayDeque<Int>()
+    private var targetHexByCell: Array<String>? = null
     private var gridWidth = 0
     private var gridHeight = 0
     private var guideX = 0
@@ -94,10 +97,14 @@ class PixAccessibilityService : AccessibilityService() {
         if (!guardMode) {
             guardMode = true
             stopAfterCurrentCell = false
+            guardPassActive = false
+            guardMismatchCells.clear()
             toast("Защита включена. Pix будет непрерывно проверять и исправлять шаблон.")
             if (!running) startDrawing()
         } else {
             guardMode = false
+            guardPassActive = false
+            guardMismatchCells.clear()
             if (running) {
                 stopAfterCurrentCell = true
                 toast("Защита выключена. Pix завершит текущий пиксель и остановит проверку.")
@@ -143,6 +150,17 @@ class PixAccessibilityService : AccessibilityService() {
         }
         templateBitmap?.recycle()
         templateBitmap = bitmap
+        targetHexByCell = Array(gridWidth * gridHeight) { index ->
+            PixelArtProcessor.averageCellColor(
+                bitmap,
+                gridWidth,
+                gridHeight,
+                index % gridWidth,
+                index / gridWidth
+            )
+        }
+        guardPassActive = false
+        guardMismatchCells.clear()
 
         val progress = getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE)
         currentCell = progress.getInt(PROGRESS_CELL, 0).coerceIn(0, gridWidth * gridHeight)
@@ -212,28 +230,18 @@ class PixAccessibilityService : AccessibilityService() {
             stopGuardAfterCurrentCell()
             return
         }
+        if (guardMode && currentPhase == CellPhase.CHECK_CELL && !guardPassActive) {
+            scanGuardPass()
+            return
+        }
         if (currentPhase != CellPhase.CHECK_CELL) {
             continueCurrentCell()
             return
         }
         val total = gridWidth * gridHeight
         if (currentCell >= total) {
-            if (guardMode) {
-                // In protection mode, start another full verification pass.
-                // Each pass uses the same normal placement workflow and only
-                // interacts with cells that differ from the prepared template.
-                currentCell = 0
-                skippedCells = 0
-                saveProgressState()
-                cancelNext()
-                nextCellRunnable = Runnable {
-                    nextCellRunnable = null
-                    processNextCell()
-                }.also { handler.postDelayed(it, GUARD_CYCLE_DELAY_MS) }
-            } else {
-                running = false
-                toast("Готово! Пропущено клеток из-за интерфейса: $skippedCells.")
-            }
+            running = false
+            toast("Готово! Пропущено клеток из-за интерфейса: $skippedCells.")
             return
         }
 
@@ -280,16 +288,10 @@ class PixAccessibilityService : AccessibilityService() {
                 }
             }
 
-            val targetHex = PixelArtProcessor.averageCellColor(
-                templateBitmap ?: run {
-                    pauseDrawing("Не удалось прочитать изображение шаблона.")
-                    return@captureWithGuideHidden
-                },
-                gridWidth,
-                gridHeight,
-                cellX,
-                cellY
-            )
+            val targetHex = targetColorForCell(cellX, cellY) ?: run {
+                pauseDrawing("Не удалось прочитать изображение шаблона.")
+                return@captureWithGuideHidden
+            }
 
             if (currentHex?.equals(targetHex, ignoreCase = true) == true) {
                 finishCellAndScheduleNext()
@@ -468,6 +470,10 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun skipCurrentCell() {
         skippedCells++
+        if (guardMode && guardPassActive) {
+            advanceGuardPass()
+            return
+        }
         currentCell++
         currentPhase = CellPhase.CHECK_CELL
         pendingTargetHex = null
@@ -479,9 +485,15 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     private fun finishCellAndScheduleNext() {
-        currentCell++
         currentPhase = CellPhase.CHECK_CELL
         pendingTargetHex = null
+
+        if (guardMode && guardPassActive) {
+            advanceGuardPass()
+            return
+        }
+
+        currentCell++
         saveProgressState()
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
             .putInt(PROGRESS_CELL, currentCell)
@@ -492,6 +504,34 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
 
+        scheduleNextCell()
+    }
+
+    /**
+     * A guard pass has already checked every board cell in one screenshot.
+     * Process only the cells found to be incorrect, then request one fresh
+     * screenshot for the next whole-board verification pass.
+     */
+    private fun advanceGuardPass() {
+        currentPhase = CellPhase.CHECK_CELL
+        pendingTargetHex = null
+        if (guardMismatchCells.isNotEmpty()) {
+            currentCell = guardMismatchCells.removeFirst()
+            saveProgressState()
+            scheduleNextCell()
+        } else {
+            guardPassActive = false
+            currentCell = 0
+            saveProgressState()
+            cancelNext()
+            nextCellRunnable = Runnable {
+                nextCellRunnable = null
+                processNextCell()
+            }.also { handler.postDelayed(it, GUARD_CYCLE_DELAY_MS) }
+        }
+    }
+
+    private fun scheduleNextCell() {
         cancelNext()
         nextCellRunnable = Runnable {
             nextCellRunnable = null
@@ -499,8 +539,112 @@ class PixAccessibilityService : AccessibilityService() {
         }.also { handler.post(it) }
     }
 
+    private fun targetColorForCell(cellX: Int, cellY: Int): String? {
+        val cached = targetHexByCell
+        val index = cellY * gridWidth + cellX
+        if (cached != null && index in cached.indices) return cached[index]
+        val bitmap = templateBitmap ?: return null
+        return PixelArtProcessor.averageCellColor(bitmap, gridWidth, gridHeight, cellX, cellY)
+    }
+
+    private fun scanGuardPass() {
+        if (!running || paused) return
+        captureWithGuideHidden { screen ->
+            if (!running || paused) {
+                screen.recycle()
+                return@captureWithGuideHidden
+            }
+            val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            if (GameUiProfile.paletteOpen(screen)) {
+                screen.recycle()
+                pauseDrawing("Защита приостановлена: закройте палитру Pixel Battle.")
+                return@captureWithGuideHidden
+            }
+            if (!GameUiProfile.isPixelBattleScreen(screen)) {
+                val diagnostic = GameUiProfile.diagnostics(screen)
+                screen.recycle()
+                pauseDrawing("Защита не распознала Pixel Battle. $diagnostic")
+                return@captureWithGuideHidden
+            }
+            if (stopAfterCurrentCell) {
+                screen.recycle()
+                stopGuardAfterCurrentCell()
+                return@captureWithGuideHidden
+            }
+
+            guardMismatchCells.clear()
+            var blocked = 0
+            var problem: String? = null
+            val total = gridWidth * gridHeight
+            for (index in 0 until total) {
+                val cellX = index % gridWidth
+                val cellY = index / gridWidth
+                val point = cellCenter(cellX, cellY)
+                if (!GameUiProfile.isSafeBoardTap(point, size) ||
+                    isControlPanelOverlapping(point)
+                ) {
+                    blocked++
+                    continue
+                }
+
+                val current = when (
+                    val recognized = BoardColorRecognition.recognize(
+                        sampleAt(screen, point.x.toInt(), point.y.toInt())
+                    )
+                ) {
+                    is PaletteRecognition.Exact -> recognized.hex
+                    PaletteRecognition.EmptyCanvas -> null
+                    is PaletteRecognition.Darkened -> {
+                        problem = "Защита приостановлена: клетка затемнена, дождитесь обычного состояния холста."
+                        null
+                    }
+                    is PaletteRecognition.Unknown -> {
+                        problem = "Защита приостановлена: цвет клетки не распознан. Проверьте совмещение шаблона."
+                        null
+                    }
+                }
+                if (problem != null) break
+
+                val target = targetColorForCell(cellX, cellY)
+                if (!current.equals(target, ignoreCase = true)) {
+                    guardMismatchCells.addLast(index)
+                }
+            }
+            screen.recycle()
+
+            if (!running || paused) return@captureWithGuideHidden
+            if (problem != null) {
+                guardMismatchCells.clear()
+                pauseDrawing(problem)
+                return@captureWithGuideHidden
+            }
+
+            skippedCells = blocked
+            currentPhase = CellPhase.CHECK_CELL
+            pendingTargetHex = null
+            if (guardMismatchCells.isEmpty()) {
+                guardPassActive = false
+                currentCell = 0
+                saveProgressState()
+                toast("Защита: все доступные пиксели совпадают. Продолжаю проверку.")
+                cancelNext()
+                nextCellRunnable = Runnable {
+                    nextCellRunnable = null
+                    processNextCell()
+                }.also { handler.postDelayed(it, GUARD_CYCLE_DELAY_MS) }
+            } else {
+                guardPassActive = true
+                currentCell = guardMismatchCells.removeFirst()
+                saveProgressState()
+                processNextCell()
+            }
+        }
+    }
+
     private fun stopGuardAfterCurrentCell() {
         stopAfterCurrentCell = false
+        guardPassActive = false
+        guardMismatchCells.clear()
         running = false
         paused = false
         toast("Защита выключена. Проверка остановлена.")
@@ -637,6 +781,8 @@ class PixAccessibilityService : AccessibilityService() {
         running = false
         paused = true
         if (!guardMode) stopAfterCurrentCell = false
+        guardPassActive = false
+        guardMismatchCells.clear()
         cancelNext()
         toast(message)
     }
@@ -646,6 +792,8 @@ class PixAccessibilityService : AccessibilityService() {
         paused = false
         guardMode = false
         stopAfterCurrentCell = false
+        guardPassActive = false
+        guardMismatchCells.clear()
         cancelNext()
         currentCell = 0
         skippedCells = 0
@@ -700,7 +848,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val UI_SETTLE_MS = 180L
         private const val TAP_DURATION_MS = 65L
         private const val PLACE_BUTTON_POLL_INTERVAL_MS = 1_000L
-        private const val GUARD_CYCLE_DELAY_MS = 250L
+        private const val GUARD_CYCLE_DELAY_MS = 2_000L
         private const val MAX_PLACE_BUTTON_POLLS = 120
         private const val MAX_SCREENSHOT_RETRIES = 5
         private const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
