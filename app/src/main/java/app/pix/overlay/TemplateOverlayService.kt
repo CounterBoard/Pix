@@ -52,10 +52,12 @@ class TemplateOverlayService : Service() {
                 ACTION_HIDE_GUIDE -> {
                     guideTemporarilyHidden = true
                     guideView?.visibility = View.INVISIBLE
+                    controlBar?.visibility = View.INVISIBLE
                 }
                 ACTION_SHOW_GUIDE -> {
                     guideTemporarilyHidden = false
                     guideView?.visibility = View.VISIBLE
+                    controlBar?.visibility = View.VISIBLE
                 }
             }
         }
@@ -171,7 +173,7 @@ class TemplateOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(8)
-            y = dp(70)
+            y = dp(250)
         }
 
         try {
