@@ -4,8 +4,6 @@ import android.graphics.Color
 
 data class PaletteColor(val hex: String, val color: Int = Color.parseColor(hex))
 
-data class SwatchPosition(val row: Int, val column: Int)
-
 object PixelPalette {
     // The order supplied by the user; retained for deterministic palette processing.
     val colors = listOf(
@@ -27,24 +25,10 @@ object PixelPalette {
         PaletteColor("#EC4899")
     )
 
-    /**
-     * Physical palette order from the supplied Pixel Battle screenshot.
-     * Each inner list is a row, ordered left-to-right.
-     */
-    val swatchGrid: List<List<String>> = listOf(
-        listOf("#0E1022", "#FFFFFF", "#9CA3AF", "#374151"),
-        listOf("#EF4444", "#F97316", "#FACC15", "#22C55E"),
-        listOf("#14B8A6", "#3B82F6", "#6366F1", "#A855F7"),
-        listOf("#EC4899", "#92400E", "#FDE047", "#06B6D4")
-    )
+    /** Visual order in the game's 4×4 palette window. */
+    val swatchGrid: List<List<String>> get() = PaletteGrid.rows
 
-    fun swatchPosition(hex: String): SwatchPosition? {
-        val normalized = hex.uppercase()
-        val row = swatchGrid.indexOfFirst { colors -> colors.any { it == normalized } }
-        if (row < 0) return null
-        val column = swatchGrid[row].indexOf(normalized)
-        return SwatchPosition(row, column)
-    }
+    fun swatchPosition(hex: String): SwatchPosition? = PaletteGrid.position(hex)
 
     fun nearest(color: Int): PaletteColor {
         val r = Color.red(color)
