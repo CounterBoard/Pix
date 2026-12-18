@@ -183,7 +183,13 @@ class TemplateOverlayService : Service() {
             guideParams = imageWindow
             controlBar = controls
             controlParams = controlsWindow
-            controls.post { persistGuideBounds() }
+            controls.post {
+                controlParams?.let { params ->
+                    params.x = (resources.displayMetrics.widthPixels - controls.width - dp(8)).coerceAtLeast(dp(8))
+                    windowManager?.updateViewLayout(controls, params)
+                }
+                persistGuideBounds()
+            }
             image.post { persistGuideBounds() }
         } catch (error: Exception) {
             runCatching { windowManager?.removeView(image) }
