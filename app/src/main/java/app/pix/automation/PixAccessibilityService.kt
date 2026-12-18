@@ -444,7 +444,7 @@ class PixAccessibilityService : AccessibilityService() {
                     }, PLACE_BUTTON_POLL_INTERVAL_MS)
                 }
                 observedBusy -> {
-                    toast("Кнопка «ПОСТАВИТЬ» снова активна. Перехожу к следующему пикселю.")
+                    publishAutomationStatus("Кнопка «ПОСТАВИТЬ» активна. Перехожу к следующему пикселю.")
                     finishCellAndScheduleNext()
                 }
                 else -> {
