@@ -230,13 +230,9 @@ class PixAccessibilityService : AccessibilityService() {
             } else {
                 selectBoardCell(point) {
                     if (!running || paused) return@selectBoardCell
-                    val screenSize = GameUiProfile.ScreenSize(
-                        resources.displayMetrics.widthPixels,
-                        resources.displayMetrics.heightPixels
-                    )
-                    tap(GameUiProfile.colorButton(screenSize)) {
+                    tap(GameUiProfile.colorButton(size)) {
                         handler.postDelayed({
-                            verifyPaletteThenChoose(targetHex, screenSize)
+                            verifyPaletteThenChoose(targetHex, size)
                         }, UI_SETTLE_MS)
                     }
                 }
