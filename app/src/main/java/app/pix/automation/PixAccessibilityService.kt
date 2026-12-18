@@ -142,10 +142,9 @@ class PixAccessibilityService : AccessibilityService() {
             }
             val isPaletteOpen = GameUiProfile.paletteOpen(screen)
             if (!isPaletteOpen && !GameUiProfile.isPixelBattleScreen(screen)) {
+                val diagnostic = GameUiProfile.diagnostics(screen)
                 screen.recycle()
-                pauseDrawing(
-                    "Не распознан Pixel Battle. ${GameUiProfile.diagnostics(screen)}"
-                )
+                pauseDrawing("Не распознан Pixel Battle. $diagnostic")
                 return@captureWithGuideHidden
             }
             if (currentPhase == CellPhase.CHECK_CELL && isPaletteOpen) {
