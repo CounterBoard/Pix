@@ -313,6 +313,7 @@ class PixAccessibilityService : AccessibilityService() {
                     }
                 }
                 CellPhase.COLOR_CHOSEN -> closePaletteIfNeededThenPlace(size)
+                CellPhase.PLACEMENT_SUBMITTED -> verifyPlacedCell()
             }
         }
     }
@@ -403,7 +404,71 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun tapPlace(size: GameUiProfile.ScreenSize) {
         tap(GameUiProfile.placeButton(size)) {
-            finishCellAndScheduleNext()
+            currentPhase = CellPhase.PLACEMENT_SUBMITTED
+            saveProgressState()
+            cancelNext()
+            nextCellRunnable = Runnable {
+                nextCellRunnable = null
+                verifyPlacedCell()
+            }.also { handler.postDelayed(it, PIXEL_INTERVAL_MS) }
+        }
+    }
+
+    /**
+     * The mini-app may keep the selected square visually darkened after Place.
+     * In this phase a Darkened recognition is safe to compare by its inferred
+     * underlying palette color because the board cell was sampled before the
+     * first selection and Place was already submitted.
+     */
+    private fun verifyPlacedCell() {
+        if (!running || paused) return
+        val targetHex = pendingTargetHex ?: run {
+            pauseDrawing("Не сохранён цвет ожидающего размещения пикселя.")
+            return
+        }
+        val point = cellCenter(currentCell % gridWidth, currentCell / gridWidth)
+        captureWithGuideHidden { screen ->
+            if (!isTelegramForeground()) {
+                screen.recycle()
+                pauseDrawing("Telegram потерял фокус. Вернитесь в Pixel Battle и нажмите ▶.")
+                return@captureWithGuideHidden
+            }
+            if (GameUiProfile.paletteOpen(screen) || !GameUiProfile.isPixelBattleScreen(screen)) {
+                screen.recycle()
+                pauseDrawing("После нажатия «ПОСТАВИТЬ» интерфейс Pixel Battle изменился. Проверьте игру.")
+                return@captureWithGuideHidden
+            }
+            val sample = sampleAt(screen, point.x.toInt(), point.y.toInt())
+            screen.recycle()
+
+            val placedHex = when (val result = BoardColorRecognition.recognize(sample)) {
+                is PaletteRecognition.Exact -> result.hex
+                is PaletteRecognition.Darkened -> result.underlyingHex
+                PaletteRecognition.EmptyCanvas -> null
+                is PaletteRecognition.Unknown -> null
+            }
+            if (placedHex.equals(targetHex, ignoreCase = true)) {
+                completePlacedCell()
+            } else {
+                pauseDrawing("Не удалось подтвердить цвет $targetHex после размещения. Проверьте клетку и нажмите ▶ для повторной проверки.")
+            }
+        }
+    }
+
+    private fun completePlacedCell() {
+        currentCell++
+        currentPhase = CellPhase.CHECK_CELL
+        pendingTargetHex = null
+        saveProgressState()
+        getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
+            .putInt(PROGRESS_CELL, currentCell)
+            .apply()
+
+        if (currentCell >= gridWidth * gridHeight) {
+            running = false
+            toast("Готово! Все клетки шаблона обработаны.")
+        } else {
+            processNextCell()
         }
     }
 
@@ -588,7 +653,8 @@ class PixAccessibilityService : AccessibilityService() {
         CHECK_CELL(0),
         BOARD_CELL_SELECTED(1),
         PALETTE_OPEN(2),
-        COLOR_CHOSEN(3);
+        COLOR_CHOSEN(3),
+        PLACEMENT_SUBMITTED(4);
 
         companion object {
             fun from(value: Int): CellPhase =
