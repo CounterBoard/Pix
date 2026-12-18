@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
         ).apply { topMargin = dp(12) })
 
         root.addView(TextView(this).apply {
-            text = "Картинка не переводится в маленькую пиксельную копию и не ограничивается палитрой. Исходное качество сохраняется; сетка нужна только для соответствия клеткам игры."
+            text = "Изображение разбивается на заданное количество клеток, каждый квадрат приводится к ближайшему цвету палитры Pixel Battle. Затем пиксельная версия увеличивается до исходного разрешения без размытия."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 8))
@@ -216,8 +216,8 @@ class MainActivity : ComponentActivity() {
             val prepared = PixelArtProcessor.convert(source, columns)
             val file = File(filesDir, TEMPLATE_FILE_NAME)
             FileOutputStream(file).use { output ->
-                if (!source.compress(Bitmap.CompressFormat.PNG, 100, output)) {
-                    error("Не удалось сохранить оригинал")
+                if (!prepared.bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                    error("Не удалось сохранить пикселизированный шаблон")
                 }
                 output.flush()
             }
@@ -226,9 +226,9 @@ class MainActivity : ComponentActivity() {
             savedTemplate = file
             preview.setImageBitmap(prepared.bitmap)
             dimensionsLabel.text =
-                "Сетка: ${prepared.gridWidth} × ${prepared.gridHeight} клеток • изображение: ${source.width} × ${source.height} px • качество сохранено"
+                "Пиксельная сетка: ${prepared.gridWidth} × ${prepared.gridHeight} • итоговый размер: ${prepared.bitmap.width} × ${prepared.bitmap.height} px"
             overlayButton.isEnabled = true
-            Toast.makeText(this, "Оригинал подготовлен без пикселизации", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Пиксельный шаблон подготовлен", Toast.LENGTH_SHORT).show()
         } catch (error: Exception) {
             Toast.makeText(this, error.message ?: "Ошибка подготовки шаблона", Toast.LENGTH_LONG).show()
         }
