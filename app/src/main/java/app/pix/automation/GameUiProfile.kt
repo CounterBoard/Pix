@@ -140,10 +140,19 @@ object GameUiProfile {
         return white.toDouble() / samples >= BUTTON_BORDER_COVERAGE
     }
 
-    fun placeButtonVisible(bitmap: Bitmap): Boolean {
+    fun placeButtonVisible(bitmap: Bitmap): Boolean = placeButtonReady(bitmap)
+
+    /**
+     * Pixel Battle enables the action button with the exact red #E50914.
+     * Allow a small per-channel tolerance for display compositing and scaling,
+     * but reject the visibly darkened/disabled button state.
+     */
+    fun placeButtonReady(bitmap: Bitmap): Boolean {
         val size = ScreenSize(bitmap.width, bitmap.height)
-        val sample = sample(bitmap, point(505f, 1294f, size)) ?: return false
-        return sample.red >= 150 && sample.green <= 65 && sample.blue <= 75
+        val color = sample(bitmap, point(505f, 1294f, size)) ?: return false
+        return kotlin.math.abs(color.red - 0xE5) <= 24 &&
+            kotlin.math.abs(color.green - 0x09) <= 20 &&
+            kotlin.math.abs(color.blue - 0x14) <= 20
     }
 
     fun isPixelBattleScreen(bitmap: Bitmap): Boolean =
