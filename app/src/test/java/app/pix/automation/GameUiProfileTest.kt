@@ -1,0 +1,57 @@
+package app.pix.automation
+
+import app.pix.model.SwatchPosition
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GameUiProfileTest {
+    private val referenceSize = GameUiProfile.ScreenSize(709, 1779)
+
+    @Test
+    fun mapsColorAndPlaceButtonsToScreenshotCoordinates() {
+        assertEquals(111f, GameUiProfile.colorButton(referenceSize).x, 0.01f)
+        assertEquals(1294f, GameUiProfile.colorButton(referenceSize).y, 0.01f)
+        assertEquals(591f, GameUiProfile.placeButton(referenceSize).x, 0.01f)
+        assertEquals(1294f, GameUiProfile.placeButton(referenceSize).y, 0.01f)
+    }
+
+    @Test
+    fun mapsAllPaletteColorsToTheSuppliedFourByFourGrid() {
+        assertEquals(SwatchPosition(1, 0), app.pix.model.PaletteGrid.position("#EF4444"))
+        assertEquals(SwatchPosition(3, 0), app.pix.model.PaletteGrid.position("#EC4899"))
+
+        val red = GameUiProfile.swatch("#EF4444", referenceSize)!!
+        assertEquals(105f, red.x, 0.01f)
+        assertEquals(1218f, red.y, 0.01f)
+
+        val cyan = GameUiProfile.swatch("#06B6D4", referenceSize)!!
+        assertEquals(604f, cyan.x, 0.01f)
+        assertEquals(1395f, cyan.y, 0.01f)
+    }
+
+    @Test
+    fun onlyCentralBoardAreaIsTouchable() {
+        assertTrue(GameUiProfile.isSafeBoardTap(GameUiProfile.ScreenPoint(300f, 600f), referenceSize))
+        assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.ScreenPoint(55f, 400f), referenceSize))
+        assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.colorButton(referenceSize), referenceSize))
+        assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.placeButton(referenceSize), referenceSize))
+        assertFalse(GameUiProfile.isSafeBoardTap(GameUiProfile.ScreenPoint(350f, 1500f), referenceSize))
+    }
+
+    @Test
+    fun initialGuideFitsInsideSafeBoardArea() {
+        val rect = GameUiProfile.initialGuideRect(1000, 1000, referenceSize)
+        assertTrue(rect.left >= 90)
+        assertTrue(rect.top >= 366)
+        assertTrue(rect.left + rect.width <= 708)
+        assertTrue(rect.top + rect.height <= 1233)
+    }
+
+    @Test
+    fun initialGuidePreservesSourceAspectRatio() {
+        val rect = GameUiProfile.initialGuideRect(1000, 500, referenceSize)
+        assertEquals(2f, rect.width.toFloat() / rect.height.toFloat(), 0.015f)
+    }
+}
