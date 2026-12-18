@@ -37,9 +37,14 @@ class CalibrationPreviewView @JvmOverloads constructor(
     }
 
     fun setFrame(frame: Bitmap) {
+        val previous = bitmap
+        val dimensionsChanged = previous == null ||
+            previous.width != frame.width || previous.height != frame.height
         bitmap = frame
-        firstPoint = null
-        secondPoint = null
+        if (dimensionsChanged) {
+            firstPoint = null
+            secondPoint = null
+        }
         invalidate()
     }
 
