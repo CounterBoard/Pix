@@ -108,4 +108,47 @@ class BoardColorRecognitionTest {
 
         assertEquals(StableCellColor.NeedsCleanFrame, result)
     }
+
+    @Test
+    fun multiPointRecognitionAcceptsTheStrictMajorityAndIgnoresOneOutlier() {
+        val red = RgbSample.fromHex("#EF4444")
+        val result = BoardColorRecognition.recognize(
+            listOf(red, red, red, red, RgbSample(100, 160, 80))
+        )
+
+        assertTrue("Expected majority red, got $result", result is PaletteRecognition.Exact)
+        assertEquals("#EF4444", (result as PaletteRecognition.Exact).hex)
+    }
+
+    @Test
+    fun multiPointRecognitionDoesNotGuessWhenSamplesAreSplit() {
+        val result = BoardColorRecognition.recognize(
+            listOf(
+                RgbSample.fromHex("#EF4444"),
+                RgbSample.fromHex("#EF4444"),
+                RgbSample.fromHex("#3B82F6"),
+                RgbSample.fromHex("#3B82F6"),
+                RgbSample(100, 160, 80)
+            )
+        )
+
+        assertTrue("A split sample must remain uncertain, got $result", result is PaletteRecognition.Unknown)
+    }
+
+    @Test
+    fun multiPointRecognitionPreservesDarkenedCellWarningWhenItHasMajority() {
+        val red = RgbSample.fromHex("#EF4444")
+        val darkenedRed = RgbSample(
+            (red.red * 0.72).toInt(),
+            (red.green * 0.72).toInt(),
+            (red.blue * 0.72).toInt()
+        )
+        val result = BoardColorRecognition.recognize(
+            listOf(darkenedRed, darkenedRed, darkenedRed, red, red)
+        )
+
+        assertTrue("Expected a dimming result, got $result", result is PaletteRecognition.Darkened)
+        assertEquals("#EF4444", (result as PaletteRecognition.Darkened).underlyingHex)
+    }
+
 }

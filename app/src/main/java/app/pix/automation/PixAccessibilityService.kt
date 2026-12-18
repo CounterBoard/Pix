@@ -12,6 +12,7 @@ import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
@@ -23,6 +24,7 @@ import app.pix.model.PixelDrawOrderStore
 import app.pix.model.PixelPalette
 import app.pix.overlay.TemplateOverlayService
 import java.util.concurrent.Executor
+import kotlin.math.roundToInt
 
 /**
  * Accessibility is used for user-visible taps and one-shot screen inspection.
@@ -53,6 +55,8 @@ class PixAccessibilityService : AccessibilityService() {
     private var guideHeight = 0
     private var templateBitmap: Bitmap? = null
     private var nextCellRunnable: Runnable? = null
+    private var lastScreenshotRequestAtMs = 0L
+    private var screenshotInFlight = false
 
     private val commandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -308,38 +312,96 @@ class PixAccessibilityService : AccessibilityService() {
                 return@captureWithGuideHidden
             }
 
-            val sampleColor = sampleAt(screen, point.x.toInt(), point.y.toInt())
+            val recognition = recognizeCellAt(screen, cellX, cellY)
             screen.recycle()
+            handleCurrentCellRecognition(
+                cellX, cellY, point, size, recognition, retryAttempt = 0
+            )
+        }
+    }
 
-            val currentHex: String? = when (val recognized = BoardColorRecognition.recognize(sampleColor)) {
-                is PaletteRecognition.Exact -> recognized.hex
-                PaletteRecognition.EmptyCanvas -> null
-                is PaletteRecognition.Darkened -> {
-                    pauseDrawing("Клетка выглядит затемнённой. Pix не будет угадывать её исходный цвет.")
-                    return@captureWithGuideHidden
+    private fun handleCurrentCellRecognition(
+        cellX: Int,
+        cellY: Int,
+        point: GameUiProfile.ScreenPoint,
+        size: GameUiProfile.ScreenSize,
+        recognition: PaletteRecognition,
+        retryAttempt: Int
+    ) {
+        val currentHex: String? = when (recognition) {
+            is PaletteRecognition.Exact -> recognition.hex
+            PaletteRecognition.EmptyCanvas -> null
+            is PaletteRecognition.Darkened, is PaletteRecognition.Unknown -> {
+                if (retryAttempt < MAX_CELL_COLOR_RETRIES) {
+                    publishAutomationStatus(
+                        "Цвет клетки (${cellX + 1}, ${cellY + 1}) распознан неуверенно. " +
+                            "Повторная проверка ${retryAttempt + 1}/$MAX_CELL_COLOR_RETRIES…"
+                    )
+                    handler.postDelayed({
+                        retryCurrentCellRecognition(cellX, cellY, retryAttempt + 1)
+                    }, CELL_COLOR_RECHECK_DELAY_MS)
+                } else {
+                    val reason = when (recognition) {
+                        is PaletteRecognition.Darkened -> "Клетка остаётся затемнённой."
+                        is PaletteRecognition.Unknown -> "Цвет клетки остаётся нераспознанным."
+                        else -> "Цвет клетки не удалось проверить."
+                    }
+                    pauseDrawing(
+                        "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
+                            "Проверьте совмещение шаблона и масштаб."
+                    )
                 }
-                is PaletteRecognition.Unknown -> {
-                    pauseDrawing("Цвет игровой клетки не распознан. Проверьте масштаб и совмещение шаблона.")
-                    return@captureWithGuideHidden
-                }
+                return
             }
+        }
 
-            val targetHex = targetColorForCell(cellX, cellY) ?: run {
-                pauseDrawing("Не удалось прочитать изображение шаблона.")
+        val targetHex = targetColorForCell(cellX, cellY) ?: run {
+            pauseDrawing("Не удалось прочитать изображение шаблона.")
+            return
+        }
+
+        if (currentHex?.equals(targetHex, ignoreCase = true) == true) {
+            finishCellAndScheduleNext()
+        } else {
+            pendingTargetHex = targetHex
+            currentPhase = CellPhase.BOARD_CELL_SELECTED
+            saveProgressState()
+            selectBoardCell(point) {
+                if (!running || paused) return@selectBoardCell
+                openColorPicker(size)
+            }
+        }
+    }
+
+    private fun retryCurrentCellRecognition(cellX: Int, cellY: Int, retryAttempt: Int) {
+        if (!running || paused) return
+        captureWithGuideHidden { screen ->
+            if (!running || paused) {
+                screen.recycle()
+                return@captureWithGuideHidden
+            }
+            if (GameUiProfile.paletteOpen(screen)) {
+                screen.recycle()
+                pauseDrawing("Защита приостановлена: закройте палитру Pixel Battle.")
+                return@captureWithGuideHidden
+            }
+            if (!GameUiProfile.isPixelBattleScreen(screen)) {
+                val diagnostic = GameUiProfile.diagnostics(screen)
+                screen.recycle()
+                pauseDrawing("Не распознан Pixel Battle. $diagnostic")
                 return@captureWithGuideHidden
             }
 
-            if (currentHex?.equals(targetHex, ignoreCase = true) == true) {
-                finishCellAndScheduleNext()
-            } else {
-                pendingTargetHex = targetHex
-                currentPhase = CellPhase.BOARD_CELL_SELECTED
-                saveProgressState()
-                selectBoardCell(point) {
-                    if (!running || paused) return@selectBoardCell
-                    openColorPicker(size)
-                }
+            val point = cellCenter(cellX, cellY)
+            val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) {
+                screen.recycle()
+                skipCurrentCell()
+                return@captureWithGuideHidden
             }
+            val recognition = recognizeCellAt(screen, cellX, cellY)
+            screen.recycle()
+            handleCurrentCellRecognition(cellX, cellY, point, size, recognition, retryAttempt)
         }
     }
 
@@ -594,7 +656,7 @@ class PixAccessibilityService : AccessibilityService() {
         return targetHexByCell?.getOrNull(index)
     }
 
-    private fun scanGuardPass() {
+    private fun scanGuardPass(retryAttempt: Int = 0) {
         if (!running || paused) return
         captureWithGuideHidden { screen ->
             if (!running || paused) {
@@ -622,6 +684,8 @@ class PixAccessibilityService : AccessibilityService() {
             guardMismatchCells.clear()
             var blocked = 0
             var problem: String? = null
+            var problemCellX = -1
+            var problemCellY = -1
             val total = gridWidth * gridHeight
             for (position in 0 until total) {
                 val index = drawOrder[position]
@@ -635,19 +699,19 @@ class PixAccessibilityService : AccessibilityService() {
                     continue
                 }
 
-                val current = when (
-                    val recognized = BoardColorRecognition.recognize(
-                        sampleAt(screen, point.x.toInt(), point.y.toInt())
-                    )
-                ) {
+                val current = when (val recognized = recognizeCellAt(screen, cellX, cellY)) {
                     is PaletteRecognition.Exact -> recognized.hex
                     PaletteRecognition.EmptyCanvas -> null
                     is PaletteRecognition.Darkened -> {
-                        problem = "Защита приостановлена: клетка затемнена, дождитесь обычного состояния холста."
+                        problem = "Клетка затемнена и не распознана надёжно."
+                        problemCellX = cellX
+                        problemCellY = cellY
                         null
                     }
                     is PaletteRecognition.Unknown -> {
-                        problem = "Защита приостановлена: цвет клетки не распознан. Проверьте совмещение шаблона."
+                        problem = "Цвет клетки не распознан надёжно."
+                        problemCellX = cellX
+                        problemCellY = cellY
                         null
                     }
                 }
@@ -663,7 +727,20 @@ class PixAccessibilityService : AccessibilityService() {
             if (!running || paused) return@captureWithGuideHidden
             if (problem != null) {
                 guardMismatchCells.clear()
-                pauseDrawing(problem)
+                if (retryAttempt < MAX_CELL_COLOR_RETRIES) {
+                    publishAutomationStatus(
+                        "$problem Проверяю поле повторно: " +
+                            "${retryAttempt + 1}/$MAX_CELL_COLOR_RETRIES…"
+                    )
+                    handler.postDelayed({
+                        scanGuardPass(retryAttempt + 1)
+                    }, CELL_COLOR_RECHECK_DELAY_MS)
+                } else {
+                    pauseDrawing(
+                        "$problem Координаты: x=${problemCellX + 1}, y=${problemCellY + 1}. " +
+                            "Проверьте совмещение шаблона и масштаб."
+                    )
+                }
                 return@captureWithGuideHidden
             }
 
@@ -727,12 +804,37 @@ class PixAccessibilityService : AccessibilityService() {
             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
             return
         }
+
+        // Accessibility screenshots are rate-limited by Android. Space requests
+        // proactively so Pix does not repeatedly trigger error code 3.
+        if (screenshotInFlight) {
+            handler.postDelayed({
+                requestScreenshotWithRetry(callback, retryAttempt)
+            }, SCREENSHOT_IN_FLIGHT_RECHECK_MS)
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val waitForLimit = if (lastScreenshotRequestAtMs == 0L) {
+            0L
+        } else {
+            MIN_SCREENSHOT_INTERVAL_MS - (now - lastScreenshotRequestAtMs)
+        }
+        if (waitForLimit > 0L) {
+            handler.postDelayed({
+                requestScreenshotWithRetry(callback, retryAttempt)
+            }, waitForLimit)
+            return
+        }
+
+        lastScreenshotRequestAtMs = now
+        screenshotInFlight = true
         try {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
                 mainExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
+                        screenshotInFlight = false
                         val buffer: HardwareBuffer = screenshot.hardwareBuffer
                         val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
                         val bitmap = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
@@ -751,27 +853,34 @@ class PixAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        if (errorCode == 3 && retryAttempt < MAX_SCREENSHOT_RETRIES) {
-                            publishAutomationStatus("Android ограничил частоту снимков. Повтор ${retryAttempt + 1}/$MAX_SCREENSHOT_RETRIES…")
+                        screenshotInFlight = false
+                        if (errorCode == 3) {
+                            val retryDelay = screenshotRetryDelayMs(retryAttempt)
+                            publishAutomationStatus(
+                                "Android временно ограничил частоту снимков. " +
+                                    "Следующая попытка через ${retryDelay / 1000.0} с…"
+                            )
                             handler.postDelayed({
                                 requestScreenshotWithRetry(callback, retryAttempt + 1)
-                            }, SCREENSHOT_RETRY_DELAY_MS)
+                            }, retryDelay)
                         } else {
                             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
-                            val reason = if (errorCode == 3) {
-                                "Android продолжает ограничивать частоту захвата после $MAX_SCREENSHOT_RETRIES повторов."
-                            } else {
-                                "Android не разрешил проверить экран (код $errorCode)."
-                            }
-                            pauseDrawing(reason)
+                            pauseDrawing("Android не разрешил проверить экран (код $errorCode).")
                         }
                     }
                 }
             )
         } catch (error: Exception) {
+            screenshotInFlight = false
             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
             pauseDrawing("Ошибка чтения экрана: ${error.message ?: error.javaClass.simpleName}")
         }
+    }
+
+    private fun screenshotRetryDelayMs(retryAttempt: Int): Long {
+        val multiplier = 1L shl retryAttempt.coerceIn(0, 3)
+        return (SCREENSHOT_RETRY_BASE_DELAY_MS * multiplier)
+            .coerceAtMost(SCREENSHOT_RETRY_MAX_DELAY_MS)
     }
 
     private fun tap(point: GameUiProfile.ScreenPoint, onComplete: () -> Unit) {
@@ -814,6 +923,40 @@ class PixAccessibilityService : AccessibilityService() {
         if (x < 0 || y < 0 || width <= 0 || height <= 0) return false
         return point.x >= x && point.x <= x + width &&
             point.y >= y && point.y <= y + height
+    }
+
+    /**
+     * Samples the center and four inner diagonal points of one logical cell.
+     * Offsets are capped so even a small cell is never sampled outside its
+     * own rectangle.
+     */
+    private fun recognizeCellAt(
+        bitmap: Bitmap,
+        cellX: Int,
+        cellY: Int
+    ): PaletteRecognition {
+        val center = cellCenter(cellX, cellY)
+        val cellWidth = guideWidth.toFloat() / gridWidth
+        val cellHeight = guideHeight.toFloat() / gridHeight
+        val maxOffsetX = ((cellWidth - 1f) / 2f).coerceAtLeast(0f).toInt()
+        val maxOffsetY = ((cellHeight - 1f) / 2f).coerceAtLeast(0f).toInt()
+        val offsetX = (cellWidth * CELL_SAMPLE_OFFSET_RATIO).roundToInt()
+            .coerceAtMost(maxOffsetX)
+        val offsetY = (cellHeight * CELL_SAMPLE_OFFSET_RATIO).roundToInt()
+            .coerceAtMost(maxOffsetY)
+        val centerX = center.x.roundToInt()
+        val centerY = center.y.roundToInt()
+        val offsets = arrayOf(
+            0 to 0,
+            -offsetX to -offsetY,
+            offsetX to -offsetY,
+            -offsetX to offsetY,
+            offsetX to offsetY
+        )
+        val samples = offsets.map { (dx, dy) ->
+            sampleAt(bitmap, centerX + dx, centerY + dy)
+        }
+        return BoardColorRecognition.recognize(samples)
     }
 
     private fun sampleAt(bitmap: Bitmap, x: Int, y: Int): app.pix.model.RgbSample {
@@ -906,8 +1049,13 @@ class PixAccessibilityService : AccessibilityService() {
         private const val TAP_DURATION_MS = 65L
         private const val PLACE_BUTTON_POLL_INTERVAL_MS = 1_000L
         private const val MAX_PLACE_BUTTON_POLLS = 120
-        private const val MAX_SCREENSHOT_RETRIES = 5
-        private const val SCREENSHOT_RETRY_DELAY_MS = 1_100L
+        private const val MIN_SCREENSHOT_INTERVAL_MS = 1_050L
+        private const val SCREENSHOT_IN_FLIGHT_RECHECK_MS = 100L
+        private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
+        private const val SCREENSHOT_RETRY_MAX_DELAY_MS = 5_000L
+        private const val MAX_CELL_COLOR_RETRIES = 2
+        private const val CELL_COLOR_RECHECK_DELAY_MS = 250L
+        private const val CELL_SAMPLE_OFFSET_RATIO = 0.22f
     }
 
     private enum class CellPhase(val value: Int) {

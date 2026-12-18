@@ -45,7 +45,9 @@ All screenshot coordinates are scaled from the reference image to the captured d
 
 - Requires the user to enable Pix in Android Accessibility settings. The service uses user-visible accessibility gestures for taps and one-shot screenshots for screen-state and cell-color checks.
 - The guide image is hidden briefly while a single screenshot is sampled, then shown again. No continuous screen stream or separate MediaProjection setup is used.
-- Cell color is sampled before the cell is tapped. Therefore the selected-cell darkening effect is not treated as a new board color.
+- Cell color is sampled before the cell is tapped at five interior points (center plus four diagonals); a strict majority must agree. Therefore grid lines, antialiased edges, or a single bad sample cannot decide the color.
+- If a cell is darkened or ambiguous, Pix takes up to two additional fresh screenshots before pausing and reports the affected grid coordinates if recognition still fails.
+- Accessibility screenshot requests are paced at a minimum 1.05-second interval. If Android still reports the screenshot-rate error, Pix retries with an increasing delay capped at five seconds instead of flooding the service or immediately stopping.
 - The untouched canvas background visible in the screenshot is approximately #070710. Pix treats this as an unpainted cell, not as the palette's #0E1022 swatch and not as a selected-cell tint.
 - If a selected cell is already darkened before Pix samples it, or if its color is not confidently one of the palette colors, Pix pauses rather than guessing.
 - A mismatched cell is selected, the ЦВЕТ button is opened, the correct swatch is chosen, the palette is closed if it remains open, and ПОСТАВИТЬ is pressed.

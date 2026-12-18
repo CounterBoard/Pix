@@ -119,6 +119,51 @@ object BoardColorRecognition {
         }
     }
 
+    /**
+     * Recognize one board cell from several interior samples.
+     *
+     * A result is accepted only when a strict majority agrees. This keeps a
+     * stray grid line, antialiased edge, or capture artefact from deciding the
+     * cell color on its own.
+     */
+    fun recognize(samples: List<RgbSample>): PaletteRecognition {
+        if (samples.isEmpty()) return PaletteRecognition.Unknown(null, null)
+
+        val results = samples.map(::recognize)
+        val requiredMajority = samples.size / 2 + 1
+
+        val exactWinner = results
+            .filterIsInstance<PaletteRecognition.Exact>()
+            .groupBy { it.hex }
+            .maxByOrNull { it.value.size }
+        if (exactWinner != null && exactWinner.value.size >= requiredMajority) {
+            return PaletteRecognition.Exact(
+                exactWinner.key,
+                exactWinner.value.map { it.distance }.average()
+            )
+        }
+
+        val darkenedWinner = results
+            .filterIsInstance<PaletteRecognition.Darkened>()
+            .groupBy { it.underlyingHex }
+            .maxByOrNull { it.value.size }
+        if (darkenedWinner != null && darkenedWinner.value.size >= requiredMajority) {
+            return darkenedWinner.value.minBy { it.residual }
+        }
+
+        if (results.count { it == PaletteRecognition.EmptyCanvas } >= requiredMajority) {
+            return PaletteRecognition.EmptyCanvas
+        }
+
+        val nearestUnknown = results
+            .filterIsInstance<PaletteRecognition.Unknown>()
+            .minByOrNull { it.distance ?: Double.POSITIVE_INFINITY }
+        return PaletteRecognition.Unknown(
+            nearestUnknown?.nearestHex,
+            nearestUnknown?.distance
+        )
+    }
+
     private fun dot(a: RgbSample, b: RgbSample): Double =
         a.red.toDouble() * b.red +
             a.green.toDouble() * b.green +
