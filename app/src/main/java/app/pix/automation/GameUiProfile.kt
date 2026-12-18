@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import app.pix.model.PaletteGrid
 import app.pix.model.RgbSample
-import kotlin.math.abs
 
 /**
  * Coordinate profile read from the two supplied 709×1779 Pixel Battle screenshots.
@@ -82,22 +81,6 @@ object GameUiProfile {
             swatchCentersY[position.row],
             size
         )
-    }
-
-    fun boardPoint(x: Int, y: Int, width: Int, height: Int, size: ScreenSize): ScreenPoint? {
-        require(width > 0 && height > 0)
-        if (x !in 0 until width || y !in 0 until height) return null
-
-        val refX = x.toFloat() / width * REFERENCE_WIDTH
-        val refY = y.toFloat() / height * REFERENCE_HEIGHT
-
-        // This is the usable canvas area only. Side tools and all fixed UI bars
-        // live outside it and must never receive automated board taps.
-        if (refX < BOARD_LEFT || refX > BOARD_RIGHT ||
-            refY < BOARD_TOP || refY > BOARD_BOTTOM
-        ) return null
-
-        return point(refX, refY, size)
     }
 
     fun isSafeBoardTap(point: ScreenPoint, size: ScreenSize): Boolean {
