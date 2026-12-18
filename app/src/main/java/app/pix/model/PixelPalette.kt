@@ -48,8 +48,8 @@ object PixelPalette {
         val target = toLab(color)
         var best = colors.first()
         var bestDistance = Double.POSITIVE_INFINITY
-        for (candidate in colors) {
-            val distance = deltaE76Squared(target, toLab(candidate.color))
+        for ((candidate, candidateLab) in labPalette) {
+            val distance = deltaE76Squared(target, candidateLab)
             if (distance < bestDistance) {
                 best = candidate
                 bestDistance = distance
@@ -59,6 +59,11 @@ object PixelPalette {
     }
 
     private data class Lab(val l: Double, val a: Double, val b: Double)
+
+    // Palette Lab coordinates are calculated once, not for every source cell.
+    private val labPalette: List<Pair<PaletteColor, Lab>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        colors.map { it to toLab(it.color) }
+    }
 
     private fun toLab(argb: Int): Lab {
         val red = linearize((argb shr 16 and 0xFF) / 255.0)
