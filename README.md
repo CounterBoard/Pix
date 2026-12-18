@@ -49,7 +49,7 @@ All screenshot coordinates are scaled from the reference image to the captured d
 - The untouched canvas background visible in the screenshot is approximately #070710. Pix treats this as an unpainted cell, not as the palette's #0E1022 swatch and not as a selected-cell tint.
 - If a selected cell is already darkened before Pix samples it, or if its color is not confidently one of the palette colors, Pix pauses rather than guessing.
 - A mismatched cell is selected, the ЦВЕТ button is opened, the correct swatch is chosen, the palette is closed if it remains open, and ПОСТАВИТЬ is pressed.
-- Pix waits five seconds between processed cells. Already-correct cells are skipped.
+- After tapping ПОСТАВИТЬ, Pix polls the button state and advances only after it has visibly left the busy state and returned to active red #E50914. Polls are spaced 1.2 seconds apart to avoid Android screenshot-rate errors; the old fixed five-second inter-cell delay is removed. If the button does not return to the active color within the safety timeout, Pix pauses instead of placing another cell. Already-correct cells are skipped.
 - Progress is saved by cell index and the current interaction phase. Pause pauses and Start resumes without re-reading a cell that Pix already selected; Stop stops and resets progress.
 - The floating toolbar now shows a persistent status label. If screen recognition fails, the toast includes captured dimensions plus measured samples for the Цвет border and ПОСТАВИТЬ button, so the exact mismatch can be diagnosed on-device.
 - Unexpected exceptions in a captured-frame callback are caught and displayed as a Pix status instead of silently killing the automation callback.
