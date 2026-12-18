@@ -103,11 +103,17 @@ class ScreenCaptureService : Service() {
             workerThread = HandlerThread("PixScreenCapture").also { it.start() }
             workerHandler = Handler(workerThread!!.looper)
 
-            val metrics = getSystemService(WindowManager::class.java)
-                .maximumWindowMetrics
-                .bounds
-            captureWidth = metrics.width().coerceAtLeast(1)
-            captureHeight = metrics.height().coerceAtLeast(1)
+            val windowManager = getSystemService(WindowManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = windowManager.maximumWindowMetrics.bounds
+                captureWidth = bounds.width().coerceAtLeast(1)
+                captureHeight = bounds.height().coerceAtLeast(1)
+            } else {
+                @Suppress("DEPRECATION")
+                val metrics = DisplayMetrics().also { windowManager.defaultDisplay.getRealMetrics(it) }
+                captureWidth = metrics.widthPixels.coerceAtLeast(1)
+                captureHeight = metrics.heightPixels.coerceAtLeast(1)
+            }
             densityDpi = resources.configuration.densityDpi
 
             projectionCallback = object : MediaProjection.Callback() {
