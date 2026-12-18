@@ -204,7 +204,7 @@ class ScreenCaptureService : Service() {
                 val green = bytes.get(index + 1).toInt() and 0xFF
                 val blue = bytes.get(index + 2).toInt() and 0xFF
                 val alpha = bytes.get(index + 3).toInt() and 0xFF
-                pixels[y * image.width + x] = Bitmap.argb(alpha, red, green, blue)
+                pixels[y * image.width + x] = android.graphics.Color.argb(alpha, red, green, blue)
             }
         }
 
