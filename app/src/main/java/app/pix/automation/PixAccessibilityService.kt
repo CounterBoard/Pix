@@ -16,7 +16,6 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
-import app.pix.model.BoardCellKey
 import app.pix.automation.BoardScaleCalibrator
 import app.pix.model.BoardColorRecognition
 import app.pix.model.PaletteRecognition
@@ -24,7 +23,6 @@ import app.pix.model.PixelDrawOrder
 import app.pix.model.PixelDrawOrderStore
 import app.pix.model.PixelPalette
 import app.pix.overlay.TemplateOverlayService
-import java.util.concurrent.Executor
 import kotlin.math.roundToInt
 
 /**
@@ -36,6 +34,10 @@ class PixAccessibilityService : AccessibilityService() {
     private var commandReceiverRegistered = false
     private var running = false
     private var paused = false
+    private var alignmentInProgress = false
+    private var startAfterAlignment = false
+    private var automationRequested = false
+    private var automationDrawing = false
     private var currentCell = 0
     private var skippedCells = 0
     private var currentPhase = CellPhase.CHECK_CELL
@@ -65,17 +67,26 @@ class PixAccessibilityService : AccessibilityService() {
 
     private val commandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            when (intent?.action) {
-                ACTION_START_DRAW -> startDrawing()
-                ACTION_STOP_DRAW -> stopDrawing()
-                ACTION_TOGGLE_GUARD -> toggleGuardMode()
-                ACTION_AUTO_ALIGN_TEMPLATE -> autoAlignTemplate()
+            try {
+                when (intent?.action) {
+                    ACTION_START_DRAW -> startDrawing()
+                    ACTION_STOP_DRAW -> stopDrawing()
+                    ACTION_TOGGLE_GUARD -> toggleGuardMode()
+                    ACTION_AUTO_ALIGN_TEMPLATE -> autoAlignTemplate()
+                }
+            } catch (error: Exception) {
+                pauseDrawing("Pix восстановился после внутренней ошибки: ${error.message ?: error.javaClass.simpleName}")
             }
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        getSharedPreferences(SERVICE_STATE_PREFS, MODE_PRIVATE).edit()
+            .putBoolean(SERVICE_CONNECTED, true)
+            .putLong(SERVICE_CONNECTED_AT, System.currentTimeMillis())
+            .putString(SERVICE_LAST_LIFECYCLE_EVENT, "onServiceConnected")
+            .apply()
         val filter = IntentFilter().apply {
             addAction(ACTION_START_DRAW)
             addAction(ACTION_STOP_DRAW)
@@ -98,7 +109,27 @@ class PixAccessibilityService : AccessibilityService() {
         pauseDrawing("Управление прервано Android")
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        getSharedPreferences(SERVICE_STATE_PREFS, MODE_PRIVATE).edit()
+            .putBoolean(SERVICE_CONNECTED, false)
+            .putLong(SERVICE_DISCONNECTED_AT, System.currentTimeMillis())
+            .putString(SERVICE_LAST_LIFECYCLE_EVENT, "onUnbind: Android отключил службу")
+            .apply()
+        running = false
+        alignmentInProgress = false
+        startAfterAlignment = false
+        cancelNext()
+        sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
+        publishAutomationStatus("Служба специальных возможностей отключена Android. Проверьте её состояние в настройках.")
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        getSharedPreferences(SERVICE_STATE_PREFS, MODE_PRIVATE).edit()
+            .putBoolean(SERVICE_CONNECTED, false)
+            .putLong(SERVICE_DISCONNECTED_AT, System.currentTimeMillis())
+            .putString(SERVICE_LAST_LIFECYCLE_EVENT, "onDestroy: служба завершена")
+            .apply()
         cancelNext()
         if (commandReceiverRegistered) {
             runCatching { unregisterReceiver(commandReceiver) }
@@ -117,19 +148,33 @@ class PixAccessibilityService : AccessibilityService() {
             guardMismatchCells.clear()
             drawingPassActive = false
             drawingPassCells.clear()
-            toast("Защита включена. Pix будет непрерывно проверять и исправлять шаблон.")
-            if (!running) startDrawing()
+            automationRequested = true
+            automationDrawing = false
+            if (alignmentInProgress) {
+                startAfterAlignment = true
+                toast("Защита включена. После автоматического совмещения начну проверять и исправлять поле.")
+            } else {
+                toast("Защита включена. Pix будет непрерывно проверять и исправлять шаблон.")
+                if (!running) startDrawing()
+            }
         } else {
             guardMode = false
             guardPassActive = false
             guardMismatchCells.clear()
             drawingPassActive = false
             drawingPassCells.clear()
-            if (running) {
+            if (alignmentInProgress) {
+                startAfterAlignment = false
+                automationRequested = false
+                automationDrawing = false
+                toast("Защита выключена.")
+            } else if (running) {
                 stopAfterCurrentCell = true
                 toast("Защита выключена. Pix завершит текущий пиксель и остановит проверку.")
             } else {
                 stopAfterCurrentCell = false
+                automationRequested = false
+                automationDrawing = false
                 toast("Защита выключена.")
             }
         }
@@ -143,7 +188,8 @@ class PixAccessibilityService : AccessibilityService() {
      */
     private fun autoAlignTemplate() {
         if (running) {
-            toast("Сначала остановите рисование или защиту, затем совместите шаблон.")
+            toast(if (alignmentInProgress) "Автоматическое совмещение уже выполняется."
+                else "Сначала остановите рисование, затем совместите шаблон.")
             return
         }
 
@@ -165,10 +211,14 @@ class PixAccessibilityService : AccessibilityService() {
 
         running = true
         paused = false
-        toast("Ищу Г-образный ориентир 5×5: пять клеток вверх и пять вправо одним цветом…")
+        alignmentInProgress = true
+        startAfterAlignment = false
+        automationDrawing = false
+        toast("Ищу угловой маркер 5×5: пять клеток вверх и пять вправо одним цветом…")
         captureWithGuideHidden { screen ->
             if (!running || paused) {
                 screen.recycle()
+                alignmentInProgress = false
                 return@captureWithGuideHidden
             }
 
@@ -202,11 +252,18 @@ class PixAccessibilityService : AccessibilityService() {
 
             running = false
             paused = false
+            alignmentInProgress = false
             when (detection) {
-                BoardScaleCalibrator.Detection.NotFound -> toast(
-                    "Не найден Г-образный ориентир. Нарисуйте 5 клеток вверх и 5 вправо одним цветом; " +
-                        "все 9 клеток должны быть видны и не перекрываться интерфейсом."
-                )
+                BoardScaleCalibrator.Detection.NotFound -> {
+                    startAfterAlignment = false
+                    automationRequested = false
+                    automationDrawing = false
+                    toast(
+                        "Не найден маркер. Нарисуйте на поле угловую букву Г: 5 клеток вверх " +
+                            "и 5 вправо одним цветом, с общей угловой клеткой. Другие клетки " +
+                            "внутри квадрата 5×5 должны оставаться пустыми."
+                    )
+                }
                 is BoardScaleCalibrator.Detection.Found -> {
                     val grid = detection.alignment
                     val left = grid.leftGridLine.roundToInt()
@@ -221,6 +278,8 @@ class PixAccessibilityService : AccessibilityService() {
                         bottom <= search.top + search.height
 
                     if (!fitsBoard) {
+                        startAfterAlignment = false
+                        automationRequested = false
                         toast(
                             "Сетка найдена, но шаблон целиком не помещается в видимую область поля. " +
                                 "Уменьшите масштаб карты и повторите."
@@ -241,9 +300,17 @@ class PixAccessibilityService : AccessibilityService() {
                         (grid.cellWidth + grid.cellHeight) / 2.0
                     )
                     toast(
-                        "Шаблон совмещён по ориентиру: клетка ${cellSize} px. " +
-                            "Левый нижний угол привязан к общей клетке рисунка."
+                        "Шаблон совмещён: клетка ${cellSize} px; точность X/Y " +
+                            "${(grid.horizontalConfidence * 100).roundToInt()}% / " +
+                            "${(grid.verticalConfidence * 100).roundToInt()}%. " +
+                            "Опорная точка — общая нижняя левая клетка маркера."
                     )
+                    if (startAfterAlignment) {
+                        startAfterAlignment = false
+                        handler.postDelayed({
+                            if (!running && !paused) startDrawing()
+                        }, START_AFTER_ALIGNMENT_DELAY_MS)
+                    }
                 }
             }
         }
@@ -251,12 +318,22 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun startDrawing() {
         if (running) {
-            toast("Pix уже выполняет расстановку")
+            if (alignmentInProgress) {
+                startAfterAlignment = true
+                automationRequested = true
+                automationDrawing = false
+                toast("Запуск поставлен в очередь. Начну закрашивание сразу после совмещения шаблона.")
+            } else {
+                toast("Pix уже выполняет расстановку")
+            }
             return
         }
+        automationRequested = true
+        automationDrawing = false
 
         val prefs = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
         if (!prefs.getBoolean(TemplateOverlayService.KEY_LOCKED, false)) {
+            automationRequested = false
             toast("Сначала совместите шаблон с полем и нажмите 🔒")
             return
         }
@@ -272,6 +349,7 @@ class PixAccessibilityService : AccessibilityService() {
             guideX < 0 || guideY < 0 ||
             guideWidth <= 0 || guideHeight <= 0
         ) {
+            automationRequested = false
             toast("Шаблон ещё не готов. Сначала откройте его поверх игры.")
             return
         }
@@ -279,6 +357,7 @@ class PixAccessibilityService : AccessibilityService() {
         val imageFile = java.io.File(filesDir, TEMPLATE_FILE_NAME)
         val bitmap = BitmapFactoryCompat.decode(imageFile.absolutePath)
         if (bitmap == null) {
+            automationRequested = false
             toast("Не найден исходный файл изображения")
             return
         }
@@ -335,6 +414,7 @@ class PixAccessibilityService : AccessibilityService() {
         }
         running = true
         paused = false
+        automationDrawing = false
         toast("Pix проверяет интерфейс Pixel Battle…")
         captureWithGuideHidden { screen ->
             if (!running) {
@@ -526,6 +606,11 @@ class PixAccessibilityService : AccessibilityService() {
         if (currentHex?.equals(targetHex, ignoreCase = true) == true) {
             finishCellAndScheduleNext()
         } else {
+            if (!automationDrawing) {
+                automationDrawing = true
+                automationRequested = true
+                publishAutomationStatus("Начинаю закрашивание пикселей…")
+            }
             pendingTargetHex = targetHex
             currentPhase = CellPhase.BOARD_CELL_SELECTED
             saveProgressState()
@@ -888,8 +973,11 @@ class PixAccessibilityService : AccessibilityService() {
             } else if (uncertain == 0) {
                 drawingPassRetry = 0
                 running = false
+                automationRequested = false
+                automationDrawing = false
                 toast("Готово! Все доступные клетки совпадают. Пропущено из-за интерфейса: $skippedCells.")
             } else {
+                automationDrawing = false
                 drawingPassRetry++
                 publishAutomationStatus("Ожидаю распознавания отложенных клеток: ${uncertain}. Повторная проверка №${drawingPassRetry}…")
                 handler.postDelayed({ processNextCell() }, CELL_COLOR_RECHECK_DELAY_MS)
@@ -1006,6 +1094,8 @@ class PixAccessibilityService : AccessibilityService() {
         guardMismatchCells.clear()
         running = false
         paused = false
+        automationRequested = false
+        automationDrawing = false
         toast("Защита выключена. Проверка остановлена.")
     }
 
@@ -1187,6 +1277,10 @@ class PixAccessibilityService : AccessibilityService() {
     private fun pauseDrawing(message: String) {
         running = false
         paused = true
+        alignmentInProgress = false
+        startAfterAlignment = false
+        automationRequested = false
+        automationDrawing = false
         if (!guardMode) stopAfterCurrentCell = false
         guardPassActive = false
         guardMismatchCells.clear()
@@ -1199,6 +1293,10 @@ class PixAccessibilityService : AccessibilityService() {
     private fun stopDrawing() {
         running = false
         paused = false
+        alignmentInProgress = false
+        startAfterAlignment = false
+        automationRequested = false
+        automationDrawing = false
         guardMode = false
         stopAfterCurrentCell = false
         guardPassActive = false
@@ -1240,6 +1338,8 @@ class PixAccessibilityService : AccessibilityService() {
                 .setPackage(packageName)
                 .putExtra(TemplateOverlayService.EXTRA_AUTOMATION_STATUS, message)
                 .putExtra(TemplateOverlayService.EXTRA_GUARD_ACTIVE, guardMode)
+                .putExtra(TemplateOverlayService.EXTRA_AUTOMATION_REQUESTED, automationRequested)
+                .putExtra(TemplateOverlayService.EXTRA_AUTOMATION_DRAWING, automationDrawing)
         )
     }
 
@@ -1256,6 +1356,12 @@ class PixAccessibilityService : AccessibilityService() {
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
         const val ACTION_TOGGLE_GUARD = "app.pix.automation.TOGGLE_GUARD"
         const val ACTION_AUTO_ALIGN_TEMPLATE = "app.pix.automation.AUTO_ALIGN_TEMPLATE"
+
+        const val SERVICE_STATE_PREFS = "pix_accessibility_service_state"
+        const val SERVICE_CONNECTED = "service_connected"
+        const val SERVICE_CONNECTED_AT = "service_connected_at"
+        const val SERVICE_DISCONNECTED_AT = "service_disconnected_at"
+        const val SERVICE_LAST_LIFECYCLE_EVENT = "service_last_lifecycle_event"
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
         const val PROGRESS_CELL = "current_cell"
@@ -1275,6 +1381,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
         private const val SCREENSHOT_RETRY_MAX_DELAY_MS = 5_000L
         private const val CELL_COLOR_RECHECK_DELAY_MS = 1_100L
+        private const val START_AFTER_ALIGNMENT_DELAY_MS = 350L
     }
 
     private enum class CellPhase(val value: Int) {
