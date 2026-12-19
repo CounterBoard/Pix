@@ -88,8 +88,8 @@ object GameUiProfile {
     }
 
     /**
-     * The coordinate HUD covers part of the lower-left canvas. Grid detection
-     * ignores it so its text edges cannot be mistaken for pixel boundaries.
+     * The coordinate HUD covers part of the lower-left canvas. Marker detection
+     * ignores it so its text and graphics cannot be mistaken for painted cells.
      */
     fun coordinateHudRect(size: ScreenSize): ScreenRect {
         require(size.width > 0 && size.height > 0)
