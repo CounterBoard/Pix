@@ -15,7 +15,7 @@ Android companion app for aligning an original-resolution image over Telegram Pi
 3. Pix downsamples the source to the logical grid, maps every cell to the nearest of the 16 game colors, and enlarges the pixel art back to the original dimensions with nearest-neighbour scaling.
 3. Show the floating guide over Telegram.
 4. Align the image visually to the game board. The guide draws low-contrast grid lines at the requested number of cells.
-5. Use the floating grip to move the guide, minus / plus to scale, the lock button to fix its position, and the opacity button to adjust transparency.
+5. Use the floating grip to move the guide, minus / plus to scale, the lock button to fix its position, the opacity button to adjust transparency, and the four arrow buttons to shift it by one game cell in the chosen direction.
 6. Press Start to begin, Pause to pause, or Stop to stop.
 
 No live screen preview or manual two-point calibration screen is part of the workflow.
@@ -53,6 +53,7 @@ All screenshot coordinates are scaled from the reference image to the captured d
 - A mismatched cell is selected, the ЦВЕТ button is opened, the correct swatch is chosen, the palette is closed if it remains open, and ПОСТАВИТЬ is pressed.
 - After tapping ПОСТАВИТЬ, Pix polls the button state and advances only after it has visibly left the busy state and returned to active red #E50914. Polls are spaced 1.2 seconds apart to avoid Android screenshot-rate errors; the old fixed five-second inter-cell delay is removed. If the button does not return to the active color within the safety timeout, Pix pauses instead of placing another cell. Already-correct cells are skipped.
 - Progress is saved by cell index and the current interaction phase. Pause pauses and Start resumes without re-reading a cell that Pix already selected; Stop stops and resets progress.
+- The floating toolbar includes four precision arrows. Each step moves the template by `guide width / grid columns` horizontally or `guide height / grid rows` vertically, retaining fractional Android-pixel remainders so repeated taps do not accumulate rounding drift. Precision arrows are disabled while drawing or protection is active.
 - The floating toolbar now shows a persistent status label. If screen recognition fails, the toast includes captured dimensions plus measured samples for the Цвет border and ПОСТАВИТЬ button, so the exact mismatch can be diagnosed on-device.
 - Unexpected exceptions in a captured-frame callback are caught and displayed as a Pix status instead of silently killing the automation callback.
 

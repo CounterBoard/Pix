@@ -30,6 +30,7 @@ import app.pix.automation.GameUiProfile
 import app.pix.automation.PixAccessibilityService
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class TemplateOverlayService : Service() {
     private var windowManager: WindowManager? = null
@@ -49,6 +50,9 @@ class TemplateOverlayService : Service() {
     private var guardButton: TextView? = null
     private var collapseButton: TextView? = null
     private var controlsRow: LinearLayout? = null
+    private var nudgeRow: LinearLayout? = null
+    private var nudgeRemainderX = 0f
+    private var nudgeRemainderY = 0f
     private var automationActive = false
     private var guardActive = false
     private var collapsed = false
@@ -290,6 +294,40 @@ class TemplateOverlayService : Service() {
         row.addView(guardButton, buttonParams())
         bar.addView(row)
 
+        // Dedicated precision controls: move the guide by exactly one logical
+        // Pixel Battle cell, not one Android display pixel.
+        val precisionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        nudgeRow = precisionRow
+        precisionRow.addView(control("↑", "Сдвинуть шаблон вверх на одну игровую клетку").apply {
+            setOnClickListener { nudgeGuide(0, -1) }
+        }, buttonParams())
+        precisionRow.addView(control("←", "Сдвинуть шаблон влево на одну игровую клетку").apply {
+            setOnClickListener { nudgeGuide(-1, 0) }
+        }, buttonParams())
+        precisionRow.addView(control("↓", "Сдвинуть шаблон вниз на одну игровую клетку").apply {
+            setOnClickListener { nudgeGuide(0, 1) }
+        }, buttonParams())
+        precisionRow.addView(control("→", "Сдвинуть шаблон вправо на одну игровую клетку").apply {
+            setOnClickListener { nudgeGuide(1, 0) }
+        }, buttonParams())
+        val nudgeHint = TextView(this).apply {
+            text = "1 кл."
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF9CA3AF.toInt())
+            contentDescription = "Шаг перемещения — одна клетка Pixel Battle"
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+        precisionRow.addView(nudgeHint, LinearLayout.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, dp(32)
+        ))
+        bar.addView(precisionRow, LinearLayout.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(3) })
+
         automationStatus = TextView(this).apply {
             text = "Готов"
             textSize = 12f
@@ -330,6 +368,7 @@ class TemplateOverlayService : Service() {
             val child = row.getChildAt(index)
             child.visibility = if (!collapsed || child === collapseButton) View.VISIBLE else View.GONE
         }
+        nudgeRow?.visibility = if (collapsed) View.GONE else View.VISIBLE
         automationStatus?.visibility = if (collapsed) View.GONE else View.VISIBLE
         guideView?.visibility = if (collapsed || guideTemporarilyHidden) View.INVISIBLE else View.VISIBLE
         collapseButton?.text = if (collapsed) "▸" else "▾"
@@ -386,6 +425,35 @@ class TemplateOverlayService : Service() {
         ).show()
     }
 
+    /**
+     * Precision movement uses the current displayed size divided by the
+     * logical grid dimensions, so one tap always advances one game cell.
+     * Fractional Android-pixel remainders are retained across taps; this keeps
+     * the movement accurate even when a logical cell is not an integer number
+     * of screen pixels wide or high.
+     */
+    private fun nudgeGuide(deltaColumns: Int, deltaRows: Int) {
+        if (automationActive || guardActive) {
+            Toast.makeText(this, "Сначала остановите рисование или защиту", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val params = guideParams ?: return
+        if (gridWidth <= 0 || gridHeight <= 0) return
+
+        val exactMoveX = params.width.toFloat() / gridWidth * deltaColumns + nudgeRemainderX
+        val exactMoveY = params.height.toFloat() / gridHeight * deltaRows + nudgeRemainderY
+        val moveX = exactMoveX.roundToInt()
+        val moveY = exactMoveY.roundToInt()
+        nudgeRemainderX = exactMoveX - moveX
+        nudgeRemainderY = exactMoveY - moveY
+
+        if (moveX == 0 && moveY == 0) return
+        params.x += moveX
+        params.y += moveY
+        guideView?.let { windowManager?.updateViewLayout(it, params) }
+        persistGuideBounds()
+    }
+
     private fun resizeGuide(factor: Float) {
         if (locked) {
             Toast.makeText(this, "Сначала разблокируйте шаблон", Toast.LENGTH_SHORT).show()
@@ -402,6 +470,8 @@ class TemplateOverlayService : Service() {
 
         params.width = nextWidth
         params.height = nextHeight
+        nudgeRemainderX = 0f
+        nudgeRemainderY = 0f
         guideView?.let { windowManager?.updateViewLayout(it, params) }
         persistGuideBounds()
     }
@@ -479,6 +549,9 @@ class TemplateOverlayService : Service() {
         guardButton = null
         collapseButton = null
         controlsRow = null
+        nudgeRow = null
+        nudgeRemainderX = 0f
+        nudgeRemainderY = 0f
         automationActive = false
         guardActive = false
         collapsed = false
