@@ -149,23 +149,8 @@ object GameUiProfile {
 
     fun colorButtonVisible(bitmap: Bitmap): Boolean {
         if (bitmap.width <= 0 || bitmap.height <= 0) return false
-        val size = ScreenSize(bitmap.width, bitmap.height)
-        // The supplied ЦВЕТ button has a long, bright horizontal upper border.
-        // Checking that line is more robust than sampling its skewed lower edge.
-        val y = scaleY(COLOR_BUTTON_BORDER_Y, size).toInt().coerceIn(0, bitmap.height - 1)
-        val left = scaleX(COLOR_BUTTON_BORDER_LEFT, size).toInt().coerceIn(0, bitmap.width - 1)
-        val right = scaleX(COLOR_BUTTON_BORDER_RIGHT, size).toInt().coerceIn(0, bitmap.width - 1)
-        val samples = 17
-        var white = 0
-        for (index in 0 until samples) {
-            val x = left + ((right - left) * index / (samples - 1))
-            val color = bitmap.getPixel(x, y)
-            if (android.graphics.Color.red(color) > 220 &&
-                android.graphics.Color.green(color) > 220 &&
-                android.graphics.Color.blue(color) > 220
-            ) white++
-        }
-        return white.toDouble() / samples >= BUTTON_BORDER_COVERAGE
+        val white = colorButtonBorderWhiteSamples(bitmap)
+        return hasColorButtonBorderCoverage(white, COLOR_BUTTON_BORDER_SAMPLES)
     }
 
     fun placeButtonVisible(bitmap: Bitmap): Boolean = placeButtonReady(bitmap)
@@ -216,25 +201,34 @@ object GameUiProfile {
     fun diagnostics(bitmap: Bitmap): String {
         if (bitmap.width <= 0 || bitmap.height <= 0) return "Кадр пустой"
         val size = ScreenSize(bitmap.width, bitmap.height)
-        val y = scaleY(COLOR_BUTTON_BORDER_Y, size).toInt().coerceIn(0, bitmap.height - 1)
-        val left = scaleX(COLOR_BUTTON_BORDER_LEFT, size).toInt().coerceIn(0, bitmap.width - 1)
-        val right = scaleX(COLOR_BUTTON_BORDER_RIGHT, size).toInt().coerceIn(0, bitmap.width - 1)
-        var white = 0
-        val samples = 17
-        for (index in 0 until samples) {
-            val x = left + ((right - left) * index / (samples - 1))
-            val color = bitmap.getPixel(x, y)
-            if (android.graphics.Color.red(color) > 220 &&
-                android.graphics.Color.green(color) > 220 &&
-                android.graphics.Color.blue(color) > 220
-            ) white++
-        }
+        val white = colorButtonBorderWhiteSamples(bitmap)
         val placePoint = point(505f, 1294f, size)
         val place = sample(bitmap, placePoint)
         return "Кадр ${bitmap.width}×${bitmap.height}; рамка «Цвет» $white/$samples; " +
             "пиксель кнопки «Поставить» RGB(${place?.red},${place?.green},${place?.blue}); " +
             "палитра=${paletteOpen(bitmap)}"
     }
+
+    /** Count bright pixels along the stable upper border of the ЦВЕТ button. */
+    private fun colorButtonBorderWhiteSamples(bitmap: Bitmap): Int {
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val y = scaleY(COLOR_BUTTON_BORDER_Y, size).toInt().coerceIn(0, bitmap.height - 1)
+        val left = scaleX(COLOR_BUTTON_BORDER_LEFT, size).toInt().coerceIn(0, bitmap.width - 1)
+        val right = scaleX(COLOR_BUTTON_BORDER_RIGHT, size).toInt().coerceIn(0, bitmap.width - 1)
+        var white = 0
+        for (index in 0 until COLOR_BUTTON_BORDER_SAMPLES) {
+            val x = left + ((right - left) * index / (COLOR_BUTTON_BORDER_SAMPLES - 1))
+            val color = bitmap.getPixel(x, y)
+            if (android.graphics.Color.red(color) > 220 &&
+                android.graphics.Color.green(color) > 220 &&
+                android.graphics.Color.blue(color) > 220
+            ) white++
+        }
+        return white
+    }
+
+    internal fun hasColorButtonBorderCoverage(whiteSamples: Int, sampleCount: Int): Boolean =
+        sampleCount > 0 && whiteSamples.toDouble() / sampleCount >= BUTTON_BORDER_COVERAGE
 
     private fun point(x: Float, y: Float, size: ScreenSize) =
         ScreenPoint(scaleX(x, size), scaleY(y, size))
@@ -264,9 +258,13 @@ object GameUiProfile {
         return kotlin.math.sqrt(0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db)
     }
 
-    private const val COLOR_BUTTON_BORDER_Y = 1257f
-    private const val COLOR_BUTTON_BORDER_LEFT = 30f
-    private const val COLOR_BUTTON_BORDER_RIGHT = 190f
+    // The current mini-app UI draws this border from x≈19 to x≈131.
+    // The previous 30..190 sampling span included blank space to the right,
+    // making the 17-point check fail at 11/17 on the current interface.
+    internal const val COLOR_BUTTON_BORDER_Y = 1257f
+    internal const val COLOR_BUTTON_BORDER_LEFT = 20f
+    internal const val COLOR_BUTTON_BORDER_RIGHT = 130f
+    internal const val COLOR_BUTTON_BORDER_SAMPLES = 17
 
     private const val SWATCH_COLOR_TOLERANCE = 48.0
     private const val MIN_SWATCH_MATCHES = 12
