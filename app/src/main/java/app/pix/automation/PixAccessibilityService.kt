@@ -230,7 +230,10 @@ class PixAccessibilityService : AccessibilityService() {
         running = true
         paused = false
         alignmentInProgress = true
-        startAfterAlignment = false
+        // When protection was already requested, resume it as soon as the
+        // newly detected guide geometry has been stored by the overlay service.
+        startAfterAlignment = guardMode
+        automationRequested = guardMode
         automationDrawing = false
         toast("Ищу угловой маркер 5×5: пять клеток вверх и пять вправо одним цветом…")
         captureWithGuideHidden { screen ->
