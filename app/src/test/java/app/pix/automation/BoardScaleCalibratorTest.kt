@@ -126,7 +126,7 @@ class BoardScaleCalibratorTest {
         }
         // Keep ring noise below the new tolerance.
         for (y in 36 until 96 step 3) {
-            image.pixels[y * image.width + 54] = 0xFF202020.toInt()
+            image.pixels[y * image.width + 54] = 0xFF303030.toInt()
         }
         val result = BoardScaleCalibrator.detect(
             image.width, image.height, image.pixels,
