@@ -164,24 +164,21 @@ object GameUiProfile {
     fun placeButtonReady(bitmap: Bitmap): Boolean {
         if (bitmap.width <= 0 || bitmap.height <= 0) return false
         val size = ScreenSize(bitmap.width, bitmap.height)
+        // Sample only the left edge of the enabled button. When Pixel Battle
+        // spends stored pixels, the button contracts toward the right and its
+        // left side disappears; when it is disabled, this same area loses red.
+        // The three adjacent samples tolerate a single antialiased edge pixel.
         val redFillPoints = arrayOf(
-            520f to 1275f,
-            665f to 1275f,
-            515f to 1315f,
-            670f to 1315f,
-            600f to 1310f
+            505f to 1294f,
+            510f to 1294f,
+            515f to 1294f
         )
         var redMatches = 0
         for ((x, y) in redFillPoints) {
             val color = sample(bitmap, point(x, y, size)) ?: continue
-            if (kotlin.math.abs(color.red - 0xE5) <= 28 &&
-                kotlin.math.abs(color.green - 0x09) <= 24 &&
-                kotlin.math.abs(color.blue - 0x14) <= 24
-            ) {
-                redMatches++
-            }
+            if (isPlaceButtonRed(color.red, color.green, color.blue)) redMatches++
         }
-        return redMatches >= 3
+        return hasPlaceButtonRedCoverage(redMatches, redFillPoints.size)
     }
 
     /**
@@ -229,6 +226,14 @@ object GameUiProfile {
 
     internal fun hasColorButtonBorderCoverage(whiteSamples: Int, sampleCount: Int): Boolean =
         sampleCount > 0 && whiteSamples.toDouble() / sampleCount >= BUTTON_BORDER_COVERAGE
+
+    internal fun isPlaceButtonRed(red: Int, green: Int, blue: Int): Boolean =
+        kotlin.math.abs(red - 0xE5) <= 28 &&
+            kotlin.math.abs(green - 0x09) <= 24 &&
+            kotlin.math.abs(blue - 0x14) <= 24
+
+    internal fun hasPlaceButtonRedCoverage(redSamples: Int, sampleCount: Int): Boolean =
+        sampleCount > 0 && redSamples >= 2 && redSamples <= sampleCount
 
     private fun point(x: Float, y: Float, size: ScreenSize) =
         ScreenPoint(scaleX(x, size), scaleY(y, size))
