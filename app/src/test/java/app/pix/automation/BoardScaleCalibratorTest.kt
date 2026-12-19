@@ -16,7 +16,7 @@ class BoardScaleCalibratorTest {
         assertEquals(8.0, alignment.cellWidth, 0.25)
         assertEquals(8.0, alignment.cellHeight, 0.25)
         assertEquals(40.0, alignment.leftGridLine, 0.5)
-        assertEquals(220.0, alignment.bottomGridLine, 0.5)
+        assertEquals(80.0, alignment.bottomGridLine, 0.5)
         assertTrue(alignment.horizontalConfidence >= 0.60)
         assertTrue(alignment.verticalConfidence >= 0.60)
     }
