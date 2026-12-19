@@ -18,6 +18,15 @@ class GameUiProfileTest {
     }
 
     @Test
+    fun recognizesCurrentColorButtonBorderSpan() {
+        assertEquals(1257f, GameUiProfile.COLOR_BUTTON_BORDER_Y, 0.01f)
+        assertEquals(20f, GameUiProfile.COLOR_BUTTON_BORDER_LEFT, 0.01f)
+        assertEquals(130f, GameUiProfile.COLOR_BUTTON_BORDER_RIGHT, 0.01f)
+        assertTrue(GameUiProfile.hasColorButtonBorderCoverage(13, 17))
+        assertFalse(GameUiProfile.hasColorButtonBorderCoverage(12, 17))
+    }
+
+    @Test
     fun mapsAllPaletteColorsToTheSuppliedFourByFourGrid() {
         assertEquals(SwatchPosition(1, 0), app.pix.model.PaletteGrid.position("#EF4444"))
         assertEquals(SwatchPosition(3, 0), app.pix.model.PaletteGrid.position("#EC4899"))
