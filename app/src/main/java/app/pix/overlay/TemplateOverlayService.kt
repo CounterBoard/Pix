@@ -306,13 +306,12 @@ class TemplateOverlayService : Service() {
             }
         }
         row.addView(guardButton, buttonParams())
-        bar.addView(row)
-
         row.addView(control("⌖", "Автоматически совместить по маркеру 5×5: пять клеток вверх и пять вправо одним цветом").apply {
             setOnClickListener {
                 sendAutomationCommand(PixAccessibilityService.ACTION_AUTO_ALIGN_TEMPLATE)
             }
         }, buttonParams())
+        bar.addView(row)
         automationStatus = TextView(this).apply {
             text = "Готов"
             textSize = 12f
@@ -523,7 +522,8 @@ class TemplateOverlayService : Service() {
             val currentBar = controlBar ?: return@post
             val currentParams = controlParams ?: return@post
             val currentGuide = guideParams ?: return@post
-            currentParams.width = (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(240))
+            currentParams.width = if (collapsed) WindowManager.LayoutParams.WRAP_CONTENT
+                else (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(240))
             currentParams.height = WindowManager.LayoutParams.WRAP_CONTENT
             currentParams.x = dp(8)
             currentParams.y = (currentGuide.y - currentBar.height - dp(8)).coerceAtLeast(dp(8))
