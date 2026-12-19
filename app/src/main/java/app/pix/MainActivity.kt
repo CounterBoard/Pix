@@ -16,6 +16,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.text.Editable
+import android.text.TextWatcher
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         buildScreen()
+        restoreSavedData()
     }
 
     override fun onResume() {
@@ -94,6 +97,17 @@ class MainActivity : ComponentActivity() {
             setText("64")
             setTextColor(0xFFFFFFFF.toInt())
             setHintTextColor(0xFF9CA3AF.toInt())
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    s?.toString()?.toIntOrNull()?.takeIf { it in 1..512 }?.let { width ->
+                        getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE).edit()
+                            .putInt(KEY_GRID_WIDTH, width)
+                            .apply()
+                    }
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
         }
         root.addView(gridWidthInput, marginParams(top = 12))
 
@@ -187,21 +201,108 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadImage(uri: Uri) {
+        val temporary = File(cacheDir, "selected-image-import.tmp")
         try {
-            val bitmap = contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it)
-            } ?: error("Не удалось прочитать изображение")
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(temporary).use { output -> input.copyTo(output) }
+            } ?: error("Не удалось открыть выбранное изображение")
+
+            val bitmap = BitmapFactory.decodeFile(temporary.absolutePath)
+                ?: error("Не удалось прочитать изображение")
+            val destination = File(filesDir, SOURCE_IMAGE_FILE_NAME)
+            if (destination.exists() && !destination.delete()) {
+                bitmap.recycle()
+                error("Не удалось заменить сохранённое изображение")
+            }
+            if (!temporary.renameTo(destination)) {
+                temporary.copyTo(destination, overwrite = true)
+                temporary.delete()
+            }
 
             sourceBitmap = bitmap
+            pixelArt?.bitmap?.takeIf { it !== bitmap }?.recycle()
             pixelArt = null
             savedTemplate = null
+            File(filesDir, TEMPLATE_FILE_NAME).delete()
+            File(filesDir, DRAW_ORDER_FILE_NAME).delete()
+            getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE).edit()
+                .remove(KEY_TEMPLATE_GRID_WIDTH)
+                .remove(KEY_TEMPLATE_GRID_HEIGHT)
+                .remove(KEY_TEMPLATE_FINGERPRINT)
+                .apply()
+
             preview.setImageBitmap(bitmap)
             dimensionsLabel.text =
                 "Оригинал: ${bitmap.width} × ${bitmap.height}. Задай ширину сетки — высота рассчитается автоматически."
             prepareButton.isEnabled = true
             overlayButton.isEnabled = false
+            Toast.makeText(this, "Изображение сохранено в Pix", Toast.LENGTH_SHORT).show()
         } catch (error: Exception) {
+            temporary.delete()
             Toast.makeText(this, error.message ?: "Ошибка загрузки изображения", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Restore the original image, grid width and prepared template after a full app restart. */
+    private fun restoreSavedData() {
+        val settings = getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
+        val rememberedWidth = settings.getInt(KEY_GRID_WIDTH, DEFAULT_GRID_WIDTH)
+            .coerceIn(1, 512)
+        gridWidthInput.setText(rememberedWidth.toString())
+
+        val sourceFile = File(filesDir, SOURCE_IMAGE_FILE_NAME)
+        val restoredSource = if (sourceFile.isFile) {
+            BitmapFactory.decodeFile(sourceFile.absolutePath)
+        } else null
+
+        sourceBitmap = restoredSource
+        if (restoredSource != null) {
+            preview.setImageBitmap(restoredSource)
+            dimensionsLabel.text =
+                "Сохранённое изображение: ${restoredSource.width} × ${restoredSource.height}. " +
+                    "Ширина сетки: $rememberedWidth."
+            prepareButton.isEnabled = true
+        } else {
+            dimensionsLabel.text =
+                "Выберите изображение. Высота сетки рассчитается автоматически по его пропорциям."
+            prepareButton.isEnabled = false
+        }
+
+        val templateFile = File(filesDir, TEMPLATE_FILE_NAME)
+        val templateWidth = settings.getInt(KEY_TEMPLATE_GRID_WIDTH, -1)
+        val templateHeight = settings.getInt(KEY_TEMPLATE_GRID_HEIGHT, -1)
+        val expectedFingerprint = settings.getInt(KEY_TEMPLATE_FINGERPRINT, Int.MIN_VALUE)
+        val savedOrder = if (templateWidth > 0 && templateHeight > 0 && templateFile.isFile) {
+            PixelDrawOrderStore.read(
+                File(filesDir, DRAW_ORDER_FILE_NAME), templateWidth, templateHeight
+            )
+        } else null
+        val templateBitmap = if (savedOrder != null &&
+            savedOrder.fingerprint == expectedFingerprint
+        ) BitmapFactory.decodeFile(templateFile.absolutePath) else null
+
+        if (savedOrder != null && templateBitmap != null &&
+            templateBitmap.width > 0 && templateBitmap.height > 0
+        ) {
+            val restoredArt = PixelArt(
+                templateBitmap,
+                savedOrder.width,
+                savedOrder.height,
+                savedOrder.indices,
+                savedOrder.fingerprint
+            )
+            pixelArt = restoredArt
+            savedTemplate = templateFile
+            preview.setImageBitmap(templateBitmap)
+            dimensionsLabel.text =
+                "Восстановлен шаблон: ${restoredArt.gridWidth} × ${restoredArt.gridHeight} клеток • " +
+                    "${templateBitmap.width} × ${templateBitmap.height} px"
+            overlayButton.isEnabled = true
+        } else {
+            pixelArt = null
+            savedTemplate = null
+            overlayButton.isEnabled = false
+            if (restoredSource == null) prepareButton.isEnabled = false
         }
     }
 
@@ -230,6 +331,12 @@ class MainActivity : ComponentActivity() {
                 prepared.drawOrderFingerprint,
                 prepared.drawOrder
             )
+            getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE).edit()
+                .putInt(KEY_GRID_WIDTH, columns)
+                .putInt(KEY_TEMPLATE_GRID_WIDTH, prepared.gridWidth)
+                .putInt(KEY_TEMPLATE_GRID_HEIGHT, prepared.gridHeight)
+                .putInt(KEY_TEMPLATE_FINGERPRINT, prepared.drawOrderFingerprint)
+                .apply()
 
             pixelArt = prepared
             savedTemplate = file
@@ -333,6 +440,13 @@ class MainActivity : ComponentActivity() {
         }
 
     companion object {
+        private const val SETTINGS_PREFS = "pix_user_settings"
+        private const val KEY_GRID_WIDTH = "grid_width"
+        private const val KEY_TEMPLATE_GRID_WIDTH = "template_grid_width"
+        private const val KEY_TEMPLATE_GRID_HEIGHT = "template_grid_height"
+        private const val KEY_TEMPLATE_FINGERPRINT = "template_fingerprint"
+        private const val DEFAULT_GRID_WIDTH = 64
+        private const val SOURCE_IMAGE_FILE_NAME = "selected-source-image"
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
         private const val DRAW_ORDER_FILE_NAME = "pixel-template.order"
     }
