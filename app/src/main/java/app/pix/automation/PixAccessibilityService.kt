@@ -85,6 +85,7 @@ class PixAccessibilityService : AccessibilityService() {
         getSharedPreferences(SERVICE_STATE_PREFS, MODE_PRIVATE).edit()
             .putBoolean(SERVICE_CONNECTED, true)
             .putLong(SERVICE_CONNECTED_AT, System.currentTimeMillis())
+            .putInt(SERVICE_PROCESS_ID, android.os.Process.myPid())
             .putString(SERVICE_LAST_LIFECYCLE_EVENT, "onServiceConnected")
             .apply()
         val filter = IntentFilter().apply {
@@ -118,6 +119,8 @@ class PixAccessibilityService : AccessibilityService() {
         running = false
         alignmentInProgress = false
         startAfterAlignment = false
+        automationRequested = false
+        automationDrawing = false
         cancelNext()
         sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
         publishAutomationStatus("Служба специальных возможностей отключена Android. Проверьте её состояние в настройках.")
@@ -1152,18 +1155,30 @@ class PixAccessibilityService : AccessibilityService() {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         screenshotInFlight = false
                         val buffer: HardwareBuffer = screenshot.hardwareBuffer
-                        val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
-                        val bitmap = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
-                        buffer.close()
+                        var bitmap: Bitmap? = null
+                        var failure: Exception? = null
+                        try {
+                            val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                            bitmap = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                        } catch (error: Exception) {
+                            failure = error
+                        } finally {
+                            runCatching { buffer.close() }
+                        }
+
                         sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
-                        if (bitmap == null) {
-                            pauseDrawing("Не удалось прочитать экран Pixel Battle.")
-                        } else {
-                            try {
-                                callback(bitmap)
-                            } catch (error: Exception) {
-                                bitmap.recycle()
-                                pauseDrawing("Pix остановил запуск из-за ошибки обработки кадра: ${error.message ?: error.javaClass.simpleName}")
+                        when {
+                            failure != null -> pauseDrawing(
+                                "Не удалось преобразовать снимок экрана: ${failure.message ?: failure.javaClass.simpleName}"
+                            )
+                            bitmap == null -> pauseDrawing("Не удалось прочитать экран Pixel Battle.")
+                            else -> {
+                                try {
+                                    callback(bitmap!!)
+                                } catch (error: Exception) {
+                                    runCatching { bitmap?.recycle() }
+                                    pauseDrawing("Pix остановил запуск из-за ошибки обработки кадра: ${error.message ?: error.javaClass.simpleName}")
+                                }
                             }
                         }
                     }
@@ -1353,6 +1368,7 @@ class PixAccessibilityService : AccessibilityService() {
         const val SERVICE_CONNECTED = "service_connected"
         const val SERVICE_CONNECTED_AT = "service_connected_at"
         const val SERVICE_DISCONNECTED_AT = "service_disconnected_at"
+        const val SERVICE_PROCESS_ID = "service_process_id"
         const val SERVICE_LAST_LIFECYCLE_EVENT = "service_last_lifecycle_event"
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
