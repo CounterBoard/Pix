@@ -71,6 +71,7 @@ class TemplateOverlayService : Service() {
                     guideTemporarilyHidden = false
                     if (!collapsed) guideView?.visibility = View.VISIBLE
                 }
+                ACTION_APPLY_AUTO_ALIGNMENT -> applyAutoAlignment(intent)
                 ACTION_AUTOMATION_STATUS -> {
                     val message = intent.getStringExtra(EXTRA_AUTOMATION_STATUS).orEmpty()
                     automationStatus?.contentDescription = message
@@ -107,6 +108,7 @@ class TemplateOverlayService : Service() {
             addAction(ACTION_HIDE_GUIDE)
             addAction(ACTION_SHOW_GUIDE)
             addAction(ACTION_AUTOMATION_STATUS)
+            addAction(ACTION_APPLY_AUTO_ALIGNMENT)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(guideVisibilityReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -341,9 +343,9 @@ class TemplateOverlayService : Service() {
         precisionRow.addView(nudgeHint, LinearLayout.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, dp(32)
         ))
-        precisionRow.addView(control("⌖", "Проверить масштаб по калибровочному узору 2×2").apply {
+        precisionRow.addView(control("⌖", "Автоматически переместить и масштабировать шаблон по сетке поля").apply {
             setOnClickListener {
-                sendAutomationCommand(PixAccessibilityService.ACTION_CALIBRATE_SCALE)
+                sendAutomationCommand(PixAccessibilityService.ACTION_AUTO_ALIGN_TEMPLATE)
             }
         }, buttonParams())
         // Reserve a real, visible second toolbar row for precision actions.
@@ -371,6 +373,41 @@ class TemplateOverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(3) })
         return bar
+    }
+
+    private fun applyAutoAlignment(intent: Intent) {
+        if (automationActive || guardActive) {
+            Toast.makeText(this, "Сначала остановите рисование или защиту", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val params = guideParams ?: run {
+            Toast.makeText(this, "Шаблон не открыт", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val x = intent.getIntExtra(EXTRA_ALIGNMENT_X, -1)
+        val y = intent.getIntExtra(EXTRA_ALIGNMENT_Y, -1)
+        val width = intent.getIntExtra(EXTRA_ALIGNMENT_WIDTH, 0)
+        val height = intent.getIntExtra(EXTRA_ALIGNMENT_HEIGHT, 0)
+        val maxWidth = (resources.displayMetrics.widthPixels * 1.8f).toInt()
+        if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
+            width > maxWidth || height > maxWidth
+        ) {
+            Toast.makeText(this, "Получены некорректные координаты совмещения", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        params.x = x
+        params.y = y
+        params.width = width
+        params.height = height
+        nudgeRemainderX = 0f
+        nudgeRemainderY = 0f
+        locked = true
+        lockButton?.text = "🔒"
+        lockButton?.contentDescription = "Шаблон зафиксирован"
+        guideView?.let { windowManager?.updateViewLayout(it, params) }
+        persistGuideBounds()
     }
 
     private fun updateAutomationButton() {
@@ -627,6 +664,11 @@ class TemplateOverlayService : Service() {
         const val ACTION_HIDE_GUIDE = "app.pix.overlay.HIDE_GUIDE"
         const val ACTION_SHOW_GUIDE = "app.pix.overlay.SHOW_GUIDE"
         const val ACTION_AUTOMATION_STATUS = "app.pix.overlay.AUTOMATION_STATUS"
+        const val ACTION_APPLY_AUTO_ALIGNMENT = "app.pix.overlay.APPLY_AUTO_ALIGNMENT"
+        const val EXTRA_ALIGNMENT_X = "app.pix.overlay.EXTRA_ALIGNMENT_X"
+        const val EXTRA_ALIGNMENT_Y = "app.pix.overlay.EXTRA_ALIGNMENT_Y"
+        const val EXTRA_ALIGNMENT_WIDTH = "app.pix.overlay.EXTRA_ALIGNMENT_WIDTH"
+        const val EXTRA_ALIGNMENT_HEIGHT = "app.pix.overlay.EXTRA_ALIGNMENT_HEIGHT"
         const val EXTRA_AUTOMATION_STATUS = "app.pix.overlay.EXTRA_AUTOMATION_STATUS"
         const val EXTRA_GUARD_ACTIVE = "app.pix.overlay.EXTRA_GUARD_ACTIVE"
 
