@@ -406,8 +406,20 @@ class TemplateOverlayService : Service() {
         locked = true
         lockButton?.text = "🔒"
         lockButton?.contentDescription = "Шаблон зафиксирован"
-        guideView?.let { windowManager?.updateViewLayout(it, params) }
-        persistGuideBounds()
+        // Persist the target geometry immediately: View.width/height may
+        // still describe the previous layout until WindowManager completes
+        // the next traversal.
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putInt(KEY_SCREEN_X, x)
+            .putInt(KEY_SCREEN_Y, y)
+            .putInt(KEY_SCREEN_WIDTH, width)
+            .putInt(KEY_SCREEN_HEIGHT, height)
+            .putBoolean(KEY_LOCKED, true)
+            .apply()
+        guideView?.let { view ->
+            windowManager?.updateViewLayout(view, params)
+            view.post { persistGuideBounds() }
+        }
     }
 
     private fun updateAutomationButton() {
