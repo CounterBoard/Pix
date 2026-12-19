@@ -157,7 +157,7 @@ class PixAccessibilityService : AccessibilityService() {
 
         running = true
         paused = false
-        toast("Ищу калибровочный узор 2×2 на игровом поле…")
+        toast("Ищу белый калибровочный узор 1–2–4 на игровом поле…")
         captureWithGuideHidden { screen ->
             if (!running || paused) {
                 screen.recycle()
@@ -180,11 +180,11 @@ class PixAccessibilityService : AccessibilityService() {
             paused = false
             when (detection) {
                 BoardScaleCalibrator.Detection.NotFound -> toast(
-                    "Калибровочный узор 2×2 не найден. Проверьте порядок цветов и чёрную рамку " +
-                        "шириной не менее одной клетки со всех сторон."
+                    "Белый узор 1–2–4 не найден. Проверьте, что на поле видны все 7 белых клеток, " +
+                        "а между ними остаются тёмные промежутки."
                 )
                 BoardScaleCalibrator.Detection.Ambiguous -> toast(
-                    "Найдено несколько калибровочных узоров 2×2. Оставьте на поле только один."
+                    "Найдено несколько белых узоров 1–2–4. Оставьте на поле только один."
                 )
                 is BoardScaleCalibrator.Detection.Found -> {
                     val marker = detection.marker
