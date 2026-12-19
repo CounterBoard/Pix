@@ -129,10 +129,9 @@ class PixAccessibilityService : AccessibilityService() {
 
 
     /**
-     * Automatically aligns the template to the visible Pixel Battle cell grid.
-     * The bottom-left corner of the template is anchored to the detected
-     * bottom-left grid intersection; its dimensions are replaced with the
-     * measured game-cell pitch multiplied by the template grid dimensions.
+     * Aligns the template using the user's 5x5 L-shaped marker.
+     * The shared lower-left marker cell defines the template anchor; the
+     * spacing between the five cells on each arm defines the cell pitch.
      */
     private fun autoAlignTemplate() {
         if (running) {
@@ -158,7 +157,7 @@ class PixAccessibilityService : AccessibilityService() {
 
         running = true
         paused = false
-        toast("Ищу границы игровых квадратов в левом нижнем углу поля…")
+        toast("Ищу Г-образный ориентир 5×5: пять клеток вверх и пять вправо одним цветом…")
         captureWithGuideHidden { screen ->
             if (!running || paused) {
                 screen.recycle()
@@ -184,7 +183,7 @@ class PixAccessibilityService : AccessibilityService() {
                 )
             }
 
-            val detection = BoardScaleCalibrator.detectGrid(
+            val detection = BoardScaleCalibrator.detectCornerMarker(
                 screen.width,
                 screen.height,
                 pixels,
@@ -197,7 +196,8 @@ class PixAccessibilityService : AccessibilityService() {
             paused = false
             when (detection) {
                 BoardScaleCalibrator.Detection.NotFound -> toast(
-                    "Не удалось надёжно определить сетку. Нужен участок поля с видимыми границами игровых квадратов."
+                    "Не найден Г-образный ориентир. Нарисуйте 5 клеток вверх и 5 вправо одним цветом; " +
+                        "все 9 клеток должны быть видны и не перекрываться интерфейсом."
                 )
                 is BoardScaleCalibrator.Detection.Found -> {
                     val grid = detection.alignment
@@ -233,8 +233,8 @@ class PixAccessibilityService : AccessibilityService() {
                         (grid.cellWidth + grid.cellHeight) / 2.0
                     )
                     toast(
-                        "Шаблон автоматически совмещён с сеткой: клетка ${cellSize} px. " +
-                            "Левый нижний угол закреплён."
+                        "Шаблон совмещён по ориентиру: клетка ${cellSize} px. " +
+                            "Левый нижний угол привязан к общей клетке рисунка."
                     )
                 }
             }
