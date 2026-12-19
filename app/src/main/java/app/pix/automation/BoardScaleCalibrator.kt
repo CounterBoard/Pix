@@ -62,12 +62,12 @@ object BoardScaleCalibrator {
     )
 
     private const val BACKGROUND = 0xFF070710.toInt()
-    private const val MARKER_COLOR_TOLERANCE = 42.0
+    private const val MARKER_COLOR_TOLERANCE = 58.0
     private const val BACKGROUND_TOLERANCE = 22.0
     private const val MIN_COMPONENT_SIDE_PX = 2
-    private const val MIN_COMPONENT_DENSITY = 0.58
+    private const val MIN_COMPONENT_DENSITY = 0.42
     private const val GEOMETRY_TOLERANCE_RATIO = 0.18
-    private const val MIN_BACKGROUND_RING_RATIO = 0.96
+    private const val MIN_BACKGROUND_RING_RATIO = 0.88
     private const val DEFAULT_SCALE_TOLERANCE_RATIO = 0.05
     private const val MIN_SCALE_TOLERANCE_PX = 0.75
 
@@ -103,6 +103,25 @@ object BoardScaleCalibrator {
             val targetOffset = y * regionWidth
             for (x in 0 until regionWidth) {
                 classes[targetOffset + x] = classifyMarkerColor(pixels[sourceOffset + x]).toByte()
+            }
+        }
+
+        // Heal isolated one-pixel capture gaps inside a swatch. Only bridge
+        // a pixel when the same marker color is present on opposite sides;
+        // this avoids freely growing colored regions into the black margin.
+        val originalClasses = classes.copyOf()
+        for (y in 1 until regionHeight - 1) {
+            for (x in 1 until regionWidth - 1) {
+                val index = y * regionWidth + x
+                if (originalClasses[index].toInt() != 0) continue
+                val horizontal = originalClasses[index - 1].toInt()
+                val vertical = originalClasses[index - regionWidth].toInt()
+                val bridged = when {
+                    horizontal != 0 && horizontal == originalClasses[index + 1].toInt() -> horizontal
+                    vertical != 0 && vertical == originalClasses[index + regionWidth].toInt() -> vertical
+                    else -> 0
+                }
+                if (bridged != 0) classes[index] = bridged.toByte()
             }
         }
 
