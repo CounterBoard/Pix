@@ -94,19 +94,34 @@ class PixAccessibilityService : AccessibilityService() {
             addAction(ACTION_TOGGLE_GUARD)
             addAction(ACTION_AUTO_ALIGN_TEMPLATE)
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(commandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(commandReceiver, filter)
+        if (!commandReceiverRegistered) {
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(commandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    registerReceiver(commandReceiver, filter)
+                }
+                commandReceiverRegistered = true
+            } catch (error: Exception) {
+                getSharedPreferences(SERVICE_STATE_PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(SERVICE_CONNECTED, false)
+                    .putString(SERVICE_LAST_LIFECYCLE_EVENT, "Ошибка регистрации команд: ${error.message}")
+                    .apply()
+                toast("Служба Pix подключилась, но не смогла принять команды. ${error.message ?: ""}")
+                return
+            }
         }
-        commandReceiverRegistered = true
         toast("Pix готов к управлению Pixel Battle")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() {
+        getSharedPreferences(SERVICE_STATE_PREFS, MODE_PRIVATE).edit()
+            .putLong(SERVICE_LAST_INTERRUPT_AT, System.currentTimeMillis())
+            .putString(SERVICE_LAST_LIFECYCLE_EVENT, "onInterrupt: Android прервал работу службы")
+            .apply()
         pauseDrawing("Управление прервано Android")
     }
 
@@ -261,6 +276,7 @@ class PixAccessibilityService : AccessibilityService() {
                     startAfterAlignment = false
                     automationRequested = false
                     automationDrawing = false
+                    guardMode = false
                     toast(
                         "Не найден маркер. Нарисуйте на поле угловую букву Г: 5 клеток вверх " +
                             "и 5 вправо одним цветом, с общей угловой клеткой. Другие клетки " +
@@ -283,6 +299,8 @@ class PixAccessibilityService : AccessibilityService() {
                     if (!fitsBoard) {
                         startAfterAlignment = false
                         automationRequested = false
+                        automationDrawing = false
+                        guardMode = false
                         toast(
                             "Сетка найдена, но шаблон целиком не помещается в видимую область поля. " +
                                 "Уменьшите масштаб карты и повторите."
@@ -417,7 +435,7 @@ class PixAccessibilityService : AccessibilityService() {
         }
         running = true
         paused = false
-        automationDrawing = false
+        automationDrawing = currentPhase != CellPhase.CHECK_CELL
         toast("Pix проверяет интерфейс Pixel Battle…")
         captureWithGuideHidden { screen ->
             if (!running) {
@@ -491,6 +509,8 @@ class PixAccessibilityService : AccessibilityService() {
         val total = gridWidth * gridHeight
         if (currentCell >= total) {
             running = false
+            automationRequested = false
+            automationDrawing = false
             toast("Готово! Пропущено клеток из-за интерфейса: $skippedCells.")
             return
         }
@@ -499,8 +519,10 @@ class PixAccessibilityService : AccessibilityService() {
             val next = drawingPassCells.pollFirst()
             if (next == null) {
                 drawingPassActive = false
+                automationDrawing = false
                 currentCell = 0
                 saveProgressState()
+                publishAutomationStatus("Шахматный проход завершён. Повторно проверяю оставшиеся клетки…")
                 handler.postDelayed({ processNextCell() }, CELL_COLOR_RECHECK_DELAY_MS)
                 return
             }
@@ -1369,6 +1391,7 @@ class PixAccessibilityService : AccessibilityService() {
         const val SERVICE_CONNECTED_AT = "service_connected_at"
         const val SERVICE_DISCONNECTED_AT = "service_disconnected_at"
         const val SERVICE_PROCESS_ID = "service_process_id"
+        const val SERVICE_LAST_INTERRUPT_AT = "service_last_interrupt_at"
         const val SERVICE_LAST_LIFECYCLE_EVENT = "service_last_lifecycle_event"
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
