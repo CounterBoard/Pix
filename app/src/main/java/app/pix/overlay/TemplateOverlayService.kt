@@ -343,7 +343,7 @@ class TemplateOverlayService : Service() {
         precisionRow.addView(nudgeHint, LinearLayout.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, dp(32)
         ))
-        precisionRow.addView(control("⌖", "Автоматически переместить и масштабировать шаблон по сетке поля").apply {
+        precisionRow.addView(control("⌖", "Совместить шаблон по Г-образному ориентиру из 9 клеток одного цвета").apply {
             setOnClickListener {
                 sendAutomationCommand(PixAccessibilityService.ACTION_AUTO_ALIGN_TEMPLATE)
             }
