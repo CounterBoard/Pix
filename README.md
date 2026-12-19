@@ -16,6 +16,7 @@ Android companion app for aligning an original-resolution image over Telegram Pi
 3. Show the floating guide over Telegram.
 4. Align the image visually to the game board. The guide draws low-contrast grid lines at the requested number of cells.
 5. Use the floating grip to move the guide, minus / plus to scale, the lock button to fix its position, the opacity button to adjust transparency, and the four arrow buttons to shift it by one game cell in the chosen direction.
+5. Draw a unique 2×2 calibration marker on the board (red/blue on top, yellow/green below) with at least one empty black game cell around it. Tap the crosshair button in the floating controls to compare template-cell size with actual game-cell size.
 6. Press Start to begin, Pause to pause, or Stop to stop.
 
 No live screen preview or manual two-point calibration screen is part of the workflow.
@@ -54,6 +55,7 @@ All screenshot coordinates are scaled from the reference image to the captured d
 - After tapping ПОСТАВИТЬ, Pix polls the button state and advances only after it has visibly left the busy state and returned to active red #E50914. Polls are spaced 1.2 seconds apart to avoid Android screenshot-rate errors; the old fixed five-second inter-cell delay is removed. If the button does not return to the active color within the safety timeout, Pix pauses instead of placing another cell. Already-correct cells are skipped.
 - Progress is saved by cell index and the current interaction phase. Pause pauses and Start resumes without re-reading a cell that Pix already selected; Stop stops and resets progress.
 - The floating toolbar includes four precision arrows. Each step moves the template by `guide width / grid columns` horizontally or `guide height / grid rows` vertically, retaining fractional Android-pixel remainders so repeated taps do not accumulate rounding drift. Precision arrows are disabled while drawing or protection is active.
+- The crosshair button starts a one-shot scale check. Pix searches the central board area for one 2×2 marker in the order red/blue over yellow/green, requires a one-game-cell black (#070710) margin around it, measures the two cell pitches, and compares them with the current template-cell dimensions. If template cells are smaller, it says `Уменьшите карту`; if larger, `Увеличьте карту`; differences within 5% (with a 0.75 px minimum tolerance) count as a match. Calibration never changes template size or position.
 - The floating toolbar now shows a persistent status label. If screen recognition fails, the toast includes captured dimensions plus measured samples for the Цвет border and ПОСТАВИТЬ button, so the exact mismatch can be diagnosed on-device.
 - Unexpected exceptions in a captured-frame callback are caught and displayed as a Pix status instead of silently killing the automation callback.
 

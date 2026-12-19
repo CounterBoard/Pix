@@ -3,6 +3,7 @@ package app.pix.automation
 import android.graphics.Bitmap
 import app.pix.model.PaletteGrid
 import app.pix.model.RgbSample
+import kotlin.math.roundToInt
 
 /**
  * Coordinate profile read from the two supplied 709×1536 Pixel Battle screenshots.
@@ -70,6 +71,20 @@ object GameUiProfile {
             width = width.toInt().coerceAtLeast(1),
             height = height.toInt().coerceAtLeast(1)
         )
+    }
+
+    /**
+     * Screenshot search area for the calibration marker. Kept inside the
+     * central Pixel Battle viewport so headers, palette controls and bottom
+     * navigation cannot be mistaken for board pixels.
+     */
+    fun calibrationSearchRect(size: ScreenSize): ScreenRect {
+        require(size.width > 0 && size.height > 0)
+        val left = scaleX(BOARD_LEFT, size).roundToInt().coerceIn(0, size.width - 1)
+        val top = scaleY(BOARD_TOP, size).roundToInt().coerceIn(0, size.height - 1)
+        val right = scaleX(BOARD_RIGHT, size).roundToInt().coerceIn(left, size.width - 1)
+        val bottom = scaleY(BOARD_BOTTOM, size).roundToInt().coerceIn(top, size.height - 1)
+        return ScreenRect(left, top, right - left + 1, bottom - top + 1)
     }
 
     fun colorButton(size: ScreenSize) = point(COLOR_BUTTON_X, COLOR_BUTTON_Y, size)

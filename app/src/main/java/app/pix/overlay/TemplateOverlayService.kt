@@ -86,8 +86,15 @@ class TemplateOverlayService : Service() {
                     ) automationActive = false
                     updateAutomationButton()
                     automationStatus?.text = if (errorCode != null) "E$errorCode · $message" else message
+                    val isScaleWarning = message.startsWith("Уменьшите карту") ||
+                        message.startsWith("Увеличьте карту") ||
+                        message.startsWith("Размеры по горизонтали")
                     automationStatus?.setTextColor(
-                        if (isError) 0xFFEF4444.toInt() else 0xFF22C55E.toInt()
+                        when {
+                            isError -> 0xFFEF4444.toInt()
+                            isScaleWarning -> 0xFFFACC15.toInt()
+                            else -> 0xFF22C55E.toInt()
+                        }
                     )
                 }
             }
@@ -324,6 +331,11 @@ class TemplateOverlayService : Service() {
         precisionRow.addView(nudgeHint, LinearLayout.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, dp(32)
         ))
+        precisionRow.addView(control("⌖", "Проверить масштаб по калибровочному узору 2×2").apply {
+            setOnClickListener {
+                sendAutomationCommand(PixAccessibilityService.ACTION_CALIBRATE_SCALE)
+            }
+        }, buttonParams())
         bar.addView(precisionRow, LinearLayout.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(3) })
@@ -399,6 +411,7 @@ class TemplateOverlayService : Service() {
             "палитр" in text && ("не" in text || "отсутств" in text || "закрыта" in text) -> "03"
             "цвет игровой клетки" in text || ("цвет " in text && "отсутствует" in text) ||
                 "затемнён" in text -> "04"
+            "калибровочный узор" in text || "калибровочных узоров" in text -> "10"
             "android отменил нажатие" in text || "android отклонил нажатие" in text -> "05"
             "запрещённые области" in text || "безопасн" in text -> "06"
             "шаблон" in text && ("не готов" in text || "не найден" in text || "не удалось" in text) -> "07"

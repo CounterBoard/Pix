@@ -17,6 +17,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import app.pix.model.BoardCellKey
+import app.pix.automation.BoardScaleCalibrator
 import app.pix.model.BoardColorRecognition
 import app.pix.model.PaletteRecognition
 import app.pix.model.PixelDrawOrder
@@ -64,6 +65,7 @@ class PixAccessibilityService : AccessibilityService() {
                 ACTION_START_DRAW -> startDrawing()
                 ACTION_STOP_DRAW -> stopDrawing()
                 ACTION_TOGGLE_GUARD -> toggleGuardMode()
+                ACTION_CALIBRATE_SCALE -> calibrateScale()
             }
         }
     }
@@ -74,6 +76,7 @@ class PixAccessibilityService : AccessibilityService() {
             addAction(ACTION_START_DRAW)
             addAction(ACTION_STOP_DRAW)
             addAction(ACTION_TOGGLE_GUARD)
+            addAction(ACTION_CALIBRATE_SCALE)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(commandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -120,6 +123,102 @@ class PixAccessibilityService : AccessibilityService() {
             } else {
                 stopAfterCurrentCell = false
                 toast("Защита выключена.")
+            }
+        }
+    }
+
+
+    /**
+     * One-shot scale calibration. It never places pixels or changes the
+     * template geometry; it compares the prepared overlay's cell dimensions
+     * with the measured pitch of the user's 2×2 marker on the game board.
+     */
+    private fun calibrateScale() {
+        if (running) {
+            toast("Сначала остановите рисование или защиту, затем проверьте масштаб.")
+            return
+        }
+
+        val prefs = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        gridWidth = prefs.getInt(TemplateOverlayService.KEY_GRID_WIDTH, 0)
+        gridHeight = prefs.getInt(TemplateOverlayService.KEY_GRID_HEIGHT, 0)
+        guideX = prefs.getInt(TemplateOverlayService.KEY_SCREEN_X, -1)
+        guideY = prefs.getInt(TemplateOverlayService.KEY_SCREEN_Y, -1)
+        guideWidth = prefs.getInt(TemplateOverlayService.KEY_SCREEN_WIDTH, 0)
+        guideHeight = prefs.getInt(TemplateOverlayService.KEY_SCREEN_HEIGHT, 0)
+
+        if (gridWidth <= 0 || gridHeight <= 0 ||
+            guideX < 0 || guideY < 0 ||
+            guideWidth <= 0 || guideHeight <= 0
+        ) {
+            toast("Сначала подготовьте и откройте шаблон.")
+            return
+        }
+
+        running = true
+        paused = false
+        toast("Ищу калибровочный узор 2×2 на игровом поле…")
+        captureWithGuideHidden { screen ->
+            if (!running || paused) {
+                screen.recycle()
+                return@captureWithGuideHidden
+            }
+
+            val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            val bounds = GameUiProfile.calibrationSearchRect(size)
+            val pixels = IntArray(screen.width * screen.height)
+            screen.getPixels(pixels, 0, screen.width, 0, 0, screen.width, screen.height)
+            val detection = BoardScaleCalibrator.detect(
+                screen.width,
+                screen.height,
+                pixels,
+                BoardScaleCalibrator.Bounds(bounds.left, bounds.top, bounds.width, bounds.height)
+            )
+            screen.recycle()
+
+            running = false
+            paused = false
+            when (detection) {
+                BoardScaleCalibrator.Detection.NotFound -> toast(
+                    "Калибровочный узор 2×2 не найден. Проверьте порядок цветов и чёрную рамку " +
+                        "шириной не менее одной клетки со всех сторон."
+                )
+                BoardScaleCalibrator.Detection.Ambiguous -> toast(
+                    "Найдено несколько калибровочных узоров 2×2. Оставьте на поле только один."
+                )
+                is BoardScaleCalibrator.Detection.Found -> {
+                    val marker = detection.marker
+                    val templateCellWidth = guideWidth.toDouble() / gridWidth
+                    val templateCellHeight = guideHeight.toDouble() / gridHeight
+                    val advice = BoardScaleCalibrator.compare(
+                        templateCellWidth,
+                        templateCellHeight,
+                        marker.cellWidth,
+                        marker.cellHeight
+                    )
+                    val templateSize = String.format(
+                        java.util.Locale.US, "%.1f×%.1f",
+                        templateCellWidth, templateCellHeight
+                    )
+                    val gameSize = String.format(
+                        java.util.Locale.US, "%.1f×%.1f",
+                        marker.cellWidth, marker.cellHeight
+                    )
+                    when (advice) {
+                        BoardScaleCalibrator.Advice.SHRINK_MAP -> toast(
+                            "Уменьшите карту. Клетка шаблона $templateSize px; игровая клетка $gameSize px."
+                        )
+                        BoardScaleCalibrator.Advice.ENLARGE_MAP -> toast(
+                            "Увеличьте карту. Клетка шаблона $templateSize px; игровая клетка $gameSize px."
+                        )
+                        BoardScaleCalibrator.Advice.MATCH -> toast(
+                            "Масштаб совпадает. Шаблон $templateSize px; игровая клетка $gameSize px."
+                        )
+                        BoardScaleCalibrator.Advice.CHECK_PROPORTIONS -> toast(
+                            "Размеры по горизонтали и вертикали различаются. Проверьте пропорции шаблона и карты."
+                        )
+                    }
+                }
             }
         }
     }
@@ -1035,6 +1134,7 @@ class PixAccessibilityService : AccessibilityService() {
         const val ACTION_START_DRAW = "app.pix.automation.START_DRAW"
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
         const val ACTION_TOGGLE_GUARD = "app.pix.automation.TOGGLE_GUARD"
+        const val ACTION_CALIBRATE_SCALE = "app.pix.automation.CALIBRATE_SCALE"
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
         const val PROGRESS_CELL = "current_cell"
