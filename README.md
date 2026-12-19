@@ -15,7 +15,7 @@ Android companion app for aligning an original-resolution image over Telegram Pi
 3. Pix downsamples the source to the logical grid, maps every cell to the nearest of the 16 game colors, and enlarges the pixel art back to the original dimensions with nearest-neighbour scaling.
 3. Show the floating guide over Telegram.
 4. Align the image visually to the game board. The guide draws low-contrast grid lines at the requested number of cells.
-5. Use the floating grip to move the guide, minus / plus to scale, the lock button to fix its position, the opacity button to adjust transparency, and the four arrow buttons to shift it by one game cell in the chosen direction.
+5. Tap the floating ▾ button to collapse or expand the template and toolbar. Drag that same button to move the template and toolbar in either state. Use minus / plus to scale, the lock button to fix the template position, and the opacity button to adjust transparency.
 5. Draw a 5×5 L-shaped calibration marker on the board: five same-color cells vertically on the left and five horizontally along the bottom, sharing the lower-left corner cell. Leave the other sixteen cells in the 5×5 area empty. Tap the crosshair button in the floating controls to align the template's lower-left corner and infer horizontal and vertical game-cell size.
 6. Press Start to begin, Pause to pause, or Stop to stop.
 
