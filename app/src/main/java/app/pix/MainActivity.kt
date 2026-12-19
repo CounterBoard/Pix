@@ -61,6 +61,17 @@ class MainActivity : ComponentActivity() {
         refreshAccessibilityStatus()
     }
 
+    override fun onPause() {
+        if (::gridWidthInput.isInitialized) {
+            gridWidthInput.text.toString().toIntOrNull()?.takeIf { it in 1..512 }?.let { width ->
+                getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE).edit()
+                    .putInt(KEY_GRID_WIDTH, width)
+                    .commit()
+            }
+        }
+        super.onPause()
+    }
+
     private fun buildScreen() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
