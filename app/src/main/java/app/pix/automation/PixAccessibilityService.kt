@@ -76,7 +76,7 @@ class PixAccessibilityService : AccessibilityService() {
             addAction(ACTION_START_DRAW)
             addAction(ACTION_STOP_DRAW)
             addAction(ACTION_TOGGLE_GUARD)
-            addAction(ACTION_CALIBRATE_SCALE)
+            addAction(ACTION_AUTO_ALIGN_TEMPLATE)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(commandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
