@@ -3,39 +3,42 @@ package app.pix.automation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.floor
 
 class BoardScaleCalibratorTest {
     @Test
-    fun detectsSquareGameCellGridAndFindsLowerLeftAnchor() {
-        val image = gridImage(8.0)
+    fun detectsFiveByFiveLMarkerAndFindsLowerLeftAnchor() {
+        val image = markerImage(8.0)
         val result = detect(image)
-        assertTrue("Expected a grid, got $result", result is BoardScaleCalibrator.Detection.Found)
+        assertTrue("Expected an L marker, got $result", result is BoardScaleCalibrator.Detection.Found)
 
         val alignment = (result as BoardScaleCalibrator.Detection.Found).alignment
         assertEquals(8.0, alignment.cellWidth, 0.25)
         assertEquals(8.0, alignment.cellHeight, 0.25)
-        assertEquals(0.0, alignment.leftGridLine, 0.5)
-        assertEquals(256.0, alignment.bottomGridLine, 0.6)
-        assertTrue(alignment.horizontalConfidence >= 0.32)
-        assertTrue(alignment.verticalConfidence >= 0.32)
+        assertEquals(40.0, alignment.leftGridLine, 0.5)
+        assertEquals(220.0, alignment.bottomGridLine, 0.5)
+        assertTrue(alignment.horizontalConfidence >= 0.60)
+        assertTrue(alignment.verticalConfidence >= 0.60)
     }
 
     @Test
-    fun detectsFractionalCellPitchAtDifferentZoom() {
-        val image = gridImage(5.5)
+    fun detectsFractionalCellPitch() {
+        val image = markerImage(5.5)
         val result = detect(image)
-        assertTrue("Expected a fractional-pitch grid, got $result", result is BoardScaleCalibrator.Detection.Found)
+        assertTrue("Expected a fractional-pitch L marker, got $result",
+            result is BoardScaleCalibrator.Detection.Found)
 
         val alignment = (result as BoardScaleCalibrator.Detection.Found).alignment
-        assertEquals(5.5, alignment.cellWidth, 0.5)
-        assertEquals(5.5, alignment.cellHeight, 0.5)
+        assertEquals(5.5, alignment.cellWidth, 0.6)
+        assertEquals(5.5, alignment.cellHeight, 0.6)
     }
 
     @Test
     fun detectsVerySmallTwoPixelCells() {
-        val image = gridImage(2.0)
+        val image = markerImage(2.0)
         val result = detect(image)
-        assertTrue("Expected a two-pixel grid, got $result", result is BoardScaleCalibrator.Detection.Found)
+        assertTrue("Expected a two-pixel L marker, got $result",
+            result is BoardScaleCalibrator.Detection.Found)
 
         val alignment = (result as BoardScaleCalibrator.Detection.Found).alignment
         assertEquals(2.0, alignment.cellWidth, 0.25)
@@ -43,35 +46,63 @@ class BoardScaleCalibratorTest {
     }
 
     @Test
-    fun ignoresOverlayAndHudRectanglesDuringGridDetection() {
-        val image = gridImage(8.0)
-        val ignored = listOf(
-            BoardScaleCalibrator.Bounds(0, 0, 100, 100),
-            BoardScaleCalibrator.Bounds(120, 120, 80, 80)
-        )
-        val result = BoardScaleCalibrator.detectGrid(
+    fun toleratesOnePixelGapsBetweenMarkerCells() {
+        val image = markerImage(6.0, gap = 1)
+        val result = detect(image)
+        assertTrue("Expected a gapped L marker, got $result",
+            result is BoardScaleCalibrator.Detection.Found)
+
+        val alignment = (result as BoardScaleCalibrator.Detection.Found).alignment
+        assertEquals(7.0, alignment.cellWidth, 0.25)
+        assertEquals(7.0, alignment.cellHeight, 0.25)
+    }
+
+    @Test
+    fun toleratesDarkenedSelectedCornerCell() {
+        val image = markerImage(8.0, darkenBottomLeftCell = true)
+        val result = detect(image)
+        assertTrue("Expected the selected-cell marker to remain detectable, got $result",
+            result is BoardScaleCalibrator.Detection.Found)
+    }
+
+    @Test
+    fun rejectsFullFiveByFiveBlock() {
+        val image = markerImage(8.0, fillFullBlock = true)
+        assertEquals(BoardScaleCalibrator.Detection.NotFound, detect(image))
+    }
+
+    @Test
+    fun rejectsLMarkerWithMissingArmCell() {
+        val image = markerImage(8.0, omitOneMarkerCell = true)
+        assertEquals(BoardScaleCalibrator.Detection.NotFound, detect(image))
+    }
+
+    @Test
+    fun ignoresHudArea() {
+        val image = markerImage(8.0)
+        val ignored = listOf(BoardScaleCalibrator.Bounds(0, 0, 20, 20))
+        val result = BoardScaleCalibrator.detectCornerMarker(
             image.width,
             image.height,
             image.pixels,
             BoardScaleCalibrator.Bounds(0, 0, image.width, image.height),
             ignored
         )
-        assertTrue("Expected a grid outside ignored rectangles, got $result",
-            result is BoardScaleCalibrator.Detection.Found)
+        assertTrue(result is BoardScaleCalibrator.Detection.Found)
     }
 
     @Test
-    fun rejectsImageWithoutRepeatedCellBoundaries() {
+    fun rejectsImageWithoutMarker() {
         val image = noisyImage(260, 260)
         assertEquals(BoardScaleCalibrator.Detection.NotFound, detect(image))
     }
 
     @Test
     fun rejectsInvalidSearchArea() {
-        val image = gridImage(8.0)
+        val image = markerImage(8.0)
         assertEquals(
             BoardScaleCalibrator.Detection.NotFound,
-            BoardScaleCalibrator.detectGrid(
+            BoardScaleCalibrator.detectCornerMarker(
                 image.width,
                 image.height,
                 image.pixels,
@@ -82,30 +113,43 @@ class BoardScaleCalibratorTest {
 
     private data class SyntheticImage(val width: Int, val height: Int, val pixels: IntArray)
 
-    private fun gridImage(cellPitch: Double): SyntheticImage {
+    private fun markerImage(
+        pitch: Double,
+        gap: Int = 0,
+        darkenBottomLeftCell: Boolean = false,
+        fillFullBlock: Boolean = false,
+        omitOneMarkerCell: Boolean = false
+    ): SyntheticImage {
         val width = 260
         val height = 260
         val pixels = IntArray(width * height) { 0xFF070710.toInt() }
-        var row = 0
-        var top = 0
-        while (top < height) {
-            val bottom = ((row + 1) * cellPitch).toInt().let { if (it <= top) top + 1 else it }
-            var column = 0
-            var left = 0
-            while (left < width) {
-                val right = ((column + 1) * cellPitch).toInt().let { if (it <= left) left + 1 else it }
-                val red = 30 + ((column * 37 + row * 13) % 220)
-                val green = 30 + ((column * 17 + row * 47) % 220)
-                val blue = 30 + ((column * 71 + row * 29) % 220)
-                val color = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
-                for (y in top until minOf(bottom, height)) {
-                    for (x in left until minOf(right, width)) pixels[y * width + x] = color
+        val originX = 40
+        val originY = 40
+        val cellWidth = pitch - gap
+        val cellHeight = pitch - gap
+        val cells = mutableListOf<Pair<Int, Int>>()
+
+        if (fillFullBlock) {
+            for (row in 0 until 5) for (column in 0 until 5) cells += column to row
+        } else {
+            for (row in 0 until 5) cells += 0 to row
+            for (column in 1 until 5) cells += column to 4
+        }
+
+        if (omitOneMarkerCell && cells.isNotEmpty()) cells.removeAt(1)
+
+        for ((column, row) in cells) {
+            val left = originX + floor(column * pitch).toInt()
+            val top = originY + floor(row * pitch).toInt()
+            val right = originX + floor(column * pitch + cellWidth).toInt()
+            val bottom = originY + floor(row * pitch + cellHeight).toInt()
+            val selected = darkenBottomLeftCell && column == 0 && row == 4
+            val color = if (selected) 0xFF808080.toInt() else 0xFFFFFFFF.toInt()
+            for (y in top until bottom) {
+                for (x in left until right) {
+                    pixels[y * width + x] = color
                 }
-                left = right
-                column++
             }
-            top = bottom
-            row++
         }
         return SyntheticImage(width, height, pixels)
     }
@@ -124,7 +168,7 @@ class BoardScaleCalibratorTest {
         return SyntheticImage(width, height, pixels)
     }
 
-    private fun detect(image: SyntheticImage) = BoardScaleCalibrator.detectGrid(
+    private fun detect(image: SyntheticImage) = BoardScaleCalibrator.detectCornerMarker(
         image.width,
         image.height,
         image.pixels,
