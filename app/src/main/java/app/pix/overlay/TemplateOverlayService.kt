@@ -30,7 +30,6 @@ import app.pix.automation.GameUiProfile
 import app.pix.automation.PixAccessibilityService
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 class TemplateOverlayService : Service() {
     private var windowManager: WindowManager? = null
@@ -50,9 +49,7 @@ class TemplateOverlayService : Service() {
     private var guardButton: TextView? = null
     private var collapseButton: TextView? = null
     private var controlsRow: LinearLayout? = null
-    private var nudgeRow: LinearLayout? = null
-    private var nudgeRemainderX = 0f
-    private var nudgeRemainderY = 0f
+    private var automationRequested = false
     private var automationActive = false
     private var guardActive = false
     private var collapsed = false
@@ -81,10 +78,19 @@ class TemplateOverlayService : Service() {
                         guardActive = intent.getBooleanExtra(EXTRA_GUARD_ACTIVE, false)
                         updateGuardButton()
                     }
+                    if (intent.hasExtra(EXTRA_AUTOMATION_REQUESTED)) {
+                        automationRequested = intent.getBooleanExtra(EXTRA_AUTOMATION_REQUESTED, false)
+                    }
+                    if (intent.hasExtra(EXTRA_AUTOMATION_DRAWING)) {
+                        automationActive = intent.getBooleanExtra(EXTRA_AUTOMATION_DRAWING, false)
+                    }
                     if (isError || message.startsWith("Готово") ||
                         message.startsWith("Расстановка остановлена") ||
                         message.startsWith("Защита выключена") || message == "Пауза"
-                    ) automationActive = false
+                    ) {
+                        automationRequested = false
+                        automationActive = false
+                    }
                     updateAutomationButton()
                     automationStatus?.text = if (errorCode != null) "E$errorCode · $message" else message
                     val isScaleWarning = message.startsWith("Уменьшите карту") ||
@@ -224,13 +230,7 @@ class TemplateOverlayService : Service() {
             guideParams = imageWindow
             controlBar = controls
             controlParams = controlsWindow
-            controls.post {
-                controlParams?.let { params ->
-                    params.x = (resources.displayMetrics.widthPixels - controls.width - dp(8)).coerceAtLeast(dp(8))
-                    windowManager?.updateViewLayout(controls, params)
-                }
-                persistGuideBounds()
-            }
+            controls.post { positionControlsAboveGuide() }
             image.post { persistGuideBounds() }
         } catch (error: Exception) {
             runCatching { windowManager?.removeView(image) }
@@ -280,12 +280,15 @@ class TemplateOverlayService : Service() {
         automationButton = control("▶", "Начать рисование").apply {
             setTextColor(0xFF22C55E.toInt())
             setOnClickListener {
-                automationActive = !automationActive
+                if (automationRequested || automationActive) {
+                    automationRequested = false
+                    automationActive = false
+                    sendAutomationCommand(PixAccessibilityService.ACTION_STOP_DRAW)
+                } else {
+                    automationRequested = true
+                    sendAutomationCommand(PixAccessibilityService.ACTION_START_DRAW)
+                }
                 updateAutomationButton()
-                sendAutomationCommand(
-                    if (automationActive) PixAccessibilityService.ACTION_START_DRAW
-                    else PixAccessibilityService.ACTION_STOP_DRAW
-                )
             }
         }
         row.addView(automationButton, buttonParams())
@@ -294,67 +297,22 @@ class TemplateOverlayService : Service() {
                 guardActive = !guardActive
                 updateGuardButton()
                 if (guardActive) {
-                    automationActive = true
-                    updateAutomationButton()
+                    automationRequested = true
+                } else if (!automationActive) {
+                    automationRequested = false
                 }
+                updateAutomationButton()
                 sendAutomationCommand(PixAccessibilityService.ACTION_TOGGLE_GUARD)
             }
         }
         row.addView(guardButton, buttonParams())
         bar.addView(row)
 
-        // Dedicated precision controls: move the guide by exactly one logical
-        // Pixel Battle cell, not one Android display pixel.
-        val precisionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.VISIBLE
-            minimumHeight = dp(48)
-            clipChildren = false
-            clipToPadding = false
-            setPadding(dp(2), dp(4), dp(2), dp(4))
-            background = GradientDrawable().apply {
-                setColor(0xFF171A2B.toInt())
-                setStroke(dp(1), 0xFF4B5563.toInt())
-                cornerRadius = dp(8).toFloat()
-            }
-        }
-        nudgeRow = precisionRow
-        precisionRow.addView(control("↑", "Сдвинуть шаблон вверх на одну игровую клетку").apply {
-            setOnClickListener { nudgeGuide(0, -1) }
-        }, buttonParams())
-        precisionRow.addView(control("←", "Сдвинуть шаблон влево на одну игровую клетку").apply {
-            setOnClickListener { nudgeGuide(-1, 0) }
-        }, buttonParams())
-        precisionRow.addView(control("↓", "Сдвинуть шаблон вниз на одну игровую клетку").apply {
-            setOnClickListener { nudgeGuide(0, 1) }
-        }, buttonParams())
-        precisionRow.addView(control("→", "Сдвинуть шаблон вправо на одну игровую клетку").apply {
-            setOnClickListener { nudgeGuide(1, 0) }
-        }, buttonParams())
-        val nudgeHint = TextView(this).apply {
-            text = "1 кл."
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(0xFF9CA3AF.toInt())
-            contentDescription = "Шаг перемещения — одна клетка Pixel Battle"
-            setPadding(dp(6), 0, dp(6), 0)
-        }
-        precisionRow.addView(nudgeHint, LinearLayout.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, dp(32)
-        ))
-        precisionRow.addView(control("⌖", "Совместить шаблон по Г-образному ориентиру из 9 клеток одного цвета").apply {
+        row.addView(control("⌖", "Автоматически совместить по маркеру 5×5: пять клеток вверх и пять вправо одним цветом").apply {
             setOnClickListener {
                 sendAutomationCommand(PixAccessibilityService.ACTION_AUTO_ALIGN_TEMPLATE)
             }
         }, buttonParams())
-        // Reserve a real, visible second toolbar row for precision actions.
-        // Do not rely on WRAP_CONTENT here: some Android overlay/window
-        // configurations measured this child to zero height in the live panel.
-        bar.addView(precisionRow, LinearLayout.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, dp(48)
-        ).apply { topMargin = dp(5) })
-
         automationStatus = TextView(this).apply {
             text = "Готов"
             textSize = 12f
@@ -376,10 +334,6 @@ class TemplateOverlayService : Service() {
     }
 
     private fun applyAutoAlignment(intent: Intent) {
-        if (automationActive || guardActive) {
-            Toast.makeText(this, "Сначала остановите рисование или защиту", Toast.LENGTH_SHORT).show()
-            return
-        }
         val params = guideParams ?: run {
             Toast.makeText(this, "Шаблон не открыт", Toast.LENGTH_SHORT).show()
             return
@@ -401,8 +355,6 @@ class TemplateOverlayService : Service() {
         params.y = y
         params.width = width
         params.height = height
-        nudgeRemainderX = 0f
-        nudgeRemainderY = 0f
         locked = true
         lockButton?.text = "🔒"
         lockButton?.contentDescription = "Шаблон зафиксирован"
@@ -418,13 +370,21 @@ class TemplateOverlayService : Service() {
             .apply()
         guideView?.let { view ->
             windowManager?.updateViewLayout(view, params)
-            view.post { persistGuideBounds() }
+            view.post { positionControlsAboveGuide() }
         }
     }
 
     private fun updateAutomationButton() {
-        automationButton?.text = if (automationActive) "■" else "▶"
-        automationButton?.contentDescription = if (automationActive) "Остановить рисование" else "Начать рисование"
+        automationButton?.text = when {
+            automationActive -> "■"
+            automationRequested -> "…"
+            else -> "▶"
+        }
+        automationButton?.contentDescription = when {
+            automationActive -> "Остановить рисование"
+            automationRequested -> "Pix проверяет поле; нажмите, чтобы отменить запуск"
+            else -> "Начать рисование"
+        }
         automationButton?.setTextColor(if (automationActive) 0xFFEF4444.toInt() else 0xFF22C55E.toInt())
     }
 
@@ -442,7 +402,6 @@ class TemplateOverlayService : Service() {
             val child = row.getChildAt(index)
             child.visibility = if (!collapsed || child === collapseButton) View.VISIBLE else View.GONE
         }
-        nudgeRow?.visibility = if (collapsed) View.GONE else View.VISIBLE
         automationStatus?.visibility = if (collapsed) View.GONE else View.VISIBLE
         guideView?.visibility = if (collapsed || guideTemporarilyHidden) View.INVISIBLE else View.VISIBLE
         collapseButton?.text = if (collapsed) "▸" else "▾"
@@ -460,7 +419,7 @@ class TemplateOverlayService : Service() {
             }
             params.height = WindowManager.LayoutParams.WRAP_CONTENT
             windowManager?.updateViewLayout(bar, params)
-            persistGuideBounds()
+            positionControlsAboveGuide()
         }
     }
 
@@ -500,35 +459,6 @@ class TemplateOverlayService : Service() {
         ).show()
     }
 
-    /**
-     * Precision movement uses the current displayed size divided by the
-     * logical grid dimensions, so one tap always advances one game cell.
-     * Fractional Android-pixel remainders are retained across taps; this keeps
-     * the movement accurate even when a logical cell is not an integer number
-     * of screen pixels wide or high.
-     */
-    private fun nudgeGuide(deltaColumns: Int, deltaRows: Int) {
-        if (automationActive || guardActive) {
-            Toast.makeText(this, "Сначала остановите рисование или защиту", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val params = guideParams ?: return
-        if (gridWidth <= 0 || gridHeight <= 0) return
-
-        val exactMoveX = params.width.toFloat() / gridWidth * deltaColumns + nudgeRemainderX
-        val exactMoveY = params.height.toFloat() / gridHeight * deltaRows + nudgeRemainderY
-        val moveX = exactMoveX.roundToInt()
-        val moveY = exactMoveY.roundToInt()
-        nudgeRemainderX = exactMoveX - moveX
-        nudgeRemainderY = exactMoveY - moveY
-
-        if (moveX == 0 && moveY == 0) return
-        params.x += moveX
-        params.y += moveY
-        guideView?.let { windowManager?.updateViewLayout(it, params) }
-        persistGuideBounds()
-    }
-
     private fun resizeGuide(factor: Float) {
         if (locked) {
             Toast.makeText(this, "Сначала разблокируйте шаблон", Toast.LENGTH_SHORT).show()
@@ -545,10 +475,8 @@ class TemplateOverlayService : Service() {
 
         params.width = nextWidth
         params.height = nextHeight
-        nudgeRemainderX = 0f
-        nudgeRemainderY = 0f
         guideView?.let { windowManager?.updateViewLayout(it, params) }
-        persistGuideBounds()
+        positionControlsAboveGuide()
     }
 
     private fun cycleOpacity() {
@@ -581,6 +509,27 @@ class TemplateOverlayService : Service() {
             controlBar?.let { windowManager?.updateViewLayout(it, params) }
         }
         persistGuideBounds()
+    }
+
+    /**
+     * Keep the toolbar outside the template image, directly above its current
+     * top edge. Its fixed width keeps every control on a single row.
+     */
+    private fun positionControlsAboveGuide() {
+        val bar = controlBar ?: return
+        val params = controlParams ?: return
+        val guide = guideParams ?: return
+        bar.post {
+            val currentBar = controlBar ?: return@post
+            val currentParams = controlParams ?: return@post
+            val currentGuide = guideParams ?: return@post
+            currentParams.width = (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(240))
+            currentParams.height = WindowManager.LayoutParams.WRAP_CONTENT
+            currentParams.x = dp(8)
+            currentParams.y = (currentGuide.y - currentBar.height - dp(8)).coerceAtLeast(dp(8))
+            runCatching { windowManager?.updateViewLayout(currentBar, currentParams) }
+            persistGuideBounds()
+        }
     }
 
     private fun persistGuideBounds() {
@@ -624,9 +573,7 @@ class TemplateOverlayService : Service() {
         guardButton = null
         collapseButton = null
         controlsRow = null
-        nudgeRow = null
-        nudgeRemainderX = 0f
-        nudgeRemainderY = 0f
+        automationRequested = false
         automationActive = false
         guardActive = false
         collapsed = false
@@ -683,6 +630,8 @@ class TemplateOverlayService : Service() {
         const val EXTRA_ALIGNMENT_HEIGHT = "app.pix.overlay.EXTRA_ALIGNMENT_HEIGHT"
         const val EXTRA_AUTOMATION_STATUS = "app.pix.overlay.EXTRA_AUTOMATION_STATUS"
         const val EXTRA_GUARD_ACTIVE = "app.pix.overlay.EXTRA_GUARD_ACTIVE"
+        const val EXTRA_AUTOMATION_REQUESTED = "app.pix.overlay.EXTRA_AUTOMATION_REQUESTED"
+        const val EXTRA_AUTOMATION_DRAWING = "app.pix.overlay.EXTRA_AUTOMATION_DRAWING"
 
         const val PREFS_NAME = "pix_overlay_state"
         const val KEY_GRID_WIDTH = "grid_width"
