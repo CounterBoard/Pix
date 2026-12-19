@@ -306,6 +306,16 @@ class TemplateOverlayService : Service() {
         val precisionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
+            visibility = View.VISIBLE
+            minimumHeight = dp(48)
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            background = GradientDrawable().apply {
+                setColor(0xFF171A2B.toInt())
+                setStroke(dp(1), 0xFF4B5563.toInt())
+                cornerRadius = dp(8).toFloat()
+            }
         }
         nudgeRow = precisionRow
         precisionRow.addView(control("↑", "Сдвинуть шаблон вверх на одну игровую клетку").apply {
@@ -336,9 +346,12 @@ class TemplateOverlayService : Service() {
                 sendAutomationCommand(PixAccessibilityService.ACTION_CALIBRATE_SCALE)
             }
         }, buttonParams())
+        // Reserve a real, visible second toolbar row for precision actions.
+        // Do not rely on WRAP_CONTENT here: some Android overlay/window
+        // configurations measured this child to zero height in the live panel.
         bar.addView(precisionRow, LinearLayout.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(3) })
+            WindowManager.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply { topMargin = dp(5) })
 
         automationStatus = TextView(this).apply {
             text = "Готов"
