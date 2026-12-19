@@ -21,6 +21,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
@@ -256,13 +257,18 @@ class TemplateOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         controlsRow = row
-        collapseButton = control("▾", "Свернуть шаблон и панель Pix").apply {
+        collapseButton = control(
+            "▾",
+            "Нажмите, чтобы свернуть; перетащите, чтобы переместить шаблон и панель Pix"
+        ).apply {
             setOnClickListener { toggleCollapsed() }
+            setOnTouchListener(
+                CollapseDragListener(
+                    touchSlop = ViewConfiguration.get(this@TemplateOverlayService).scaledTouchSlop
+                ) { dx, dy -> moveOverlay(dx, dy) }
+            )
         }
         row.addView(collapseButton, compactButtonParams())
-        row.addView(control("⠿", "Переместить панель и шаблон").apply {
-            setOnTouchListener(DragListener { dx, dy -> moveOverlay(dx, dy) })
-        }, buttonParams())
         row.addView(control("−", "Уменьшить изображение").apply {
             setOnClickListener { resizeGuide(SCALE_STEP_DOWN) }
         }, buttonParams())
@@ -405,8 +411,11 @@ class TemplateOverlayService : Service() {
         guideView?.visibility = if (collapsed || guideTemporarilyHidden) View.INVISIBLE else View.VISIBLE
         collapseButton?.text = if (collapsed) "▸" else "▾"
         collapseButton?.contentDescription =
-            if (collapsed) "Развернуть шаблон и панель Pix"
-            else "Свернуть шаблон и панель Pix"
+            if (collapsed) {
+                "Нажмите, чтобы развернуть шаблон и панель Pix; перетащите, чтобы переместить"
+            } else {
+                "Нажмите, чтобы свернуть шаблон и панель Pix; перетащите, чтобы переместить"
+            }
 
         controlBar?.post {
             val bar = controlBar ?: return@post
@@ -685,28 +694,58 @@ class TemplateOverlayService : Service() {
         }
     }
 
-    private class DragListener(
+    /**
+     * A short tap toggles collapse state; a deliberate drag moves the same
+     * overlay in either state. Motion below Android's touch slop remains a tap.
+     */
+    private class CollapseDragListener(
+        private val touchSlop: Int,
         private val onDrag: (Int, Int) -> Unit
     ) : View.OnTouchListener {
+        private var downX = 0f
+        private var downY = 0f
         private var lastX = 0f
         private var lastY = 0f
+        private var dragging = false
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
                     lastX = event.rawX
                     lastY = event.rawY
+                    dragging = false
+                    view.isPressed = true
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val totalX = event.rawX - downX
+                    val totalY = event.rawY - downY
+                    val slop = touchSlop.toFloat()
+                    if (!dragging && totalX * totalX + totalY * totalY > slop * slop) {
+                        dragging = true
+                        view.isPressed = false
+                    }
+
                     val dx = (event.rawX - lastX).toInt()
                     val dy = (event.rawY - lastY).toInt()
                     lastX = event.rawX
                     lastY = event.rawY
-                    if (dx != 0 || dy != 0) onDrag(dx, dy)
+                    if (dragging && (dx != 0 || dy != 0)) onDrag(dx, dy)
                     return true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+                MotionEvent.ACTION_UP -> {
+                    view.isPressed = false
+                    if (!dragging) view.performClick()
+                    dragging = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.isPressed = false
+                    dragging = false
+                    return true
+                }
             }
             return true
         }
