@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity() {
 
         root.addView(sectionTitle("3. Плавающий шаблон"), marginParams(top = 20))
         root.addView(TextView(this).apply {
-            text = "Откройте Telegram и Pixel Battle. Перемещайте шаблон за значок ⠿, изменяйте масштаб кнопками − и +. Совместите клетки картинки с полем и нажмите 🔒. Затем запускайте ▶ на панели Pix."
+            text = "Откройте Telegram и Pixel Battle. Перемещайте шаблон за значок ⠿, изменяйте масштаб кнопками − и +. Для автосовмещения нажмите ⌖: нарисуйте на поле букву Г из 5 клеток вверх и 5 вправо одним цветом (общая угловая клетка считается один раз; остальные клетки квадрата 5×5 оставьте пустыми). После совмещения шаблон зафиксируется сам. Панель Pix располагается над шаблоном."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 6, bottom = 8))
@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
         }, marginParams(top = 6))
 
         root.addView(TextView(this).apply {
-            text = "Во время рисования Pix ориентируется на элементы интерфейса с твоих скриншотов: кнопку «Цвет», палитру 4×4 и «ПОСТАВИТЬ». Левая панель, счётчик онлайна, верхняя шапка и нижняя навигация исключены из области нажатий."
+            text = "Pix сначала рисует фигуры одного цвета в два шахматных прохода, затем заполняет оставшиеся клетки. Калибровочный узор и область в одну клетку вокруг него заполняются последними. Если Android отключает службу управления, проверьте, не попал ли Pix в список спящих приложений; в настройках батареи Samsung добавьте Pix в «Никогда не спящие приложения»."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 14))
@@ -284,13 +284,24 @@ class MainActivity : ComponentActivity() {
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ).orEmpty().split(':').any { it.equals(expected, ignoreCase = true) }
 
-        accessibilityStatus.text = if (enabled) {
-            "Управление Pix включено. Можно запускать рисование с плавающей панели."
-        } else {
-            "Управление не включено. Для автоматических нажатий активируй службу Pix в настройках Android."
+        val serviceState = getSharedPreferences(PixAccessibilityService.SERVICE_STATE_PREFS, MODE_PRIVATE)
+        val connected = serviceState.getBoolean(PixAccessibilityService.SERVICE_CONNECTED, false)
+        val servicePid = serviceState.getInt(PixAccessibilityService.SERVICE_PROCESS_ID, -1)
+        val sameProcess = servicePid == android.os.Process.myPid()
+        val lastEvent = serviceState.getString(
+            PixAccessibilityService.SERVICE_LAST_LIFECYCLE_EVENT, "нет данных"
+        )
+        accessibilityStatus.text = when {
+            !enabled ->
+                "Управление не включено. Активируйте службу Pix в настройках специальных возможностей Android."
+            connected && sameProcess ->
+                "Управление Pix включено и подключено к Android."
+            else ->
+                "Служба отмечена включённой, но сейчас не подключена. Последнее событие: $lastEvent. " +
+                    "Откройте настройки специальных возможностей и проверьте переключатель Pix."
         }
         accessibilityStatus.setTextColor(
-            if (enabled) 0xFF22C55E.toInt() else 0xFFFACC15.toInt()
+            if (enabled && connected && sameProcess) 0xFF22C55E.toInt() else 0xFFFACC15.toInt()
         )
     }
 
