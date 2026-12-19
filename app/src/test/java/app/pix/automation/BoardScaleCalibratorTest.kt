@@ -95,6 +95,46 @@ class BoardScaleCalibratorTest {
         assertEquals(3.0, marker.cellHeight, 0.1)
     }
 
+
+    @Test
+    fun detectsMarkerWithOnePixelCaptureGapsInsideSwatches() {
+        val image = markerImage()
+        // A one-pixel dark seam can appear when the board is captured at a
+        // fractional zoom. The detector should bridge the seam locally.
+        for (y in 48 until 72) image.pixels[y * image.width + 65] = 0xFF070710.toInt()
+        for (y in 48 until 72) image.pixels[y * image.width + 77] = 0xFF070710.toInt()
+        val result = BoardScaleCalibrator.detect(
+            image.width, image.height, image.pixels,
+            BoardScaleCalibrator.Bounds(0, 0, image.width, image.height)
+        )
+        assertTrue("Expected a marker with capture gaps, got $result", result is BoardScaleCalibrator.Detection.Found)
+    }
+
+    @Test
+    fun detectsMarkerWithSlightColorShiftAndMinorRingNoise() {
+        val image = markerImage()
+        // Slight channel shifts simulate rendering/capture color variation.
+        for (y in 48 until 72) {
+            for (x in 60 until 84) {
+                val index = y * image.width + x
+                val color = image.pixels[index]
+                val red = (((color shr 16) and 0xFF) - 8).coerceAtLeast(0)
+                val green = (((color shr 8) and 0xFF) - 5).coerceAtLeast(0)
+                val blue = ((color and 0xFF) - 4).coerceAtLeast(0)
+                image.pixels[index] = (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+            }
+        }
+        // Keep ring noise below the new tolerance.
+        for (y in 36 until 96 step 3) {
+            image.pixels[y * image.width + 54] = 0xFF202020.toInt()
+        }
+        val result = BoardScaleCalibrator.detect(
+            image.width, image.height, image.pixels,
+            BoardScaleCalibrator.Bounds(0, 0, image.width, image.height)
+        )
+        assertTrue("Expected a marker with minor image noise, got $result", result is BoardScaleCalibrator.Detection.Found)
+    }
+
     private fun tinyMarkerImage(cellSize: Int): SyntheticImage {
         val width = 100
         val height = 100
