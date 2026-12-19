@@ -1,20 +1,16 @@
 package app.pix.automation
 
 import kotlin.math.abs
-import kotlin.math.max
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.sqrt
 
 /**
- * Detects a monochrome 1-2-4 calibration marker:
+ * Finds the repeated square-cell lattice directly on the Pixel Battle canvas.
  *
- *   white
- *
- *   white  white
- *
- *   white  white  white  white
- *
- * White cells are separated by one dark game cell. The upper-left cell is
- * the origin; the detector measures game-cell pitch from the repeated pattern.
+ * The overlay is anchored at the lower-left lattice intersection: its lower-left
+ * corner is placed on that game-grid intersection, then its width and height
+ * are calculated from the measured cell pitch and the template grid dimensions.
  */
 object BoardScaleCalibrator {
     data class Bounds(val left: Int, val top: Int, val width: Int, val height: Int) {
@@ -22,212 +18,228 @@ object BoardScaleCalibrator {
         val bottomExclusive: Int get() = top + height
     }
 
-    data class Marker(val cellWidth: Double, val cellHeight: Double, val bounds: Bounds)
-
-    sealed interface Detection {
-        data class Found(val marker: Marker) : Detection
-        data object NotFound : Detection
-        data object Ambiguous : Detection
-    }
-
-    enum class Advice { SHRINK_MAP, ENLARGE_MAP, MATCH, CHECK_PROPORTIONS }
-
-    private data class Component(
-        val left: Int, val top: Int, val width: Int, val height: Int, val area: Int
-    ) {
-        val centerX get() = left + (width - 1) / 2.0
-        val centerY get() = top + (height - 1) / 2.0
-        val right get() = left + width
-        val bottom get() = top + height
-    }
-
-    private const val MIN_SIDE = 2
-    private const val WHITE_MIN = 178
-    private const val WHITE_CHANNEL_SPREAD = 78
-    private const val MIN_DENSITY = 0.38
-    private const val POSITION_TOLERANCE = 0.38
-    private const val SIZE_TOLERANCE = 0.48
-    private const val DEFAULT_SCALE_TOLERANCE_RATIO = 0.05
-    private const val MIN_SCALE_TOLERANCE_PX = 0.75
-
-    // The seven white-cell centers, in game-cell units from the first cell.
-    private val pattern = arrayOf(
-        0 to 0,
-        0 to 2, 2 to 2,
-        0 to 4, 2 to 4, 4 to 4, 6 to 4
+    data class Alignment(
+        val cellWidth: Double,
+        val cellHeight: Double,
+        val leftGridLine: Double,
+        val bottomGridLine: Double,
+        val horizontalConfidence: Double,
+        val verticalConfidence: Double
     )
 
-    fun detect(
+    sealed interface Detection {
+        data class Found(val alignment: Alignment) : Detection
+        data object NotFound : Detection
+    }
+
+    private data class PeriodEstimate(
+        val pitch: Double,
+        val correlation: Double,
+        val phase: Double,
+        val phaseConcentration: Double
+    )
+
+    private const val MIN_CELL_PITCH = 2.0
+    private const val MAX_CELL_PITCH = 40.0
+    private const val PITCH_SEARCH_STEP = 0.25
+    private const val MIN_PERIOD_CORRELATION = 0.32
+    private const val MIN_PHASE_CONCENTRATION = 1.55
+    private const val MIN_EDGE_DIFFERENCE = 28
+
+    fun detectGrid(
         screenWidth: Int,
         screenHeight: Int,
         pixels: IntArray,
-        searchArea: Bounds
+        searchArea: Bounds,
+        ignoredAreas: List<Bounds> = emptyList()
     ): Detection {
         if (screenWidth <= 0 || screenHeight <= 0 ||
             pixels.size != screenWidth * screenHeight ||
             searchArea.left < 0 || searchArea.top < 0 ||
-            searchArea.width <= 0 || searchArea.height <= 0 ||
+            searchArea.width < 16 || searchArea.height < 16 ||
             searchArea.rightExclusive > screenWidth ||
             searchArea.bottomExclusive > screenHeight
         ) return Detection.NotFound
 
-        val w = searchArea.width
-        val h = searchArea.height
-        val sizeLong = w.toLong() * h.toLong()
-        if (sizeLong <= 0L || sizeLong > Int.MAX_VALUE) return Detection.NotFound
-        val size = sizeLong.toInt()
-        val white = BooleanArray(size)
-        for (y in 0 until h) {
-            val src = (searchArea.top + y) * screenWidth + searchArea.left
-            val dst = y * w
-            for (x in 0 until w) white[dst + x] = isWhite(pixels[src + x])
+        val areaSizeLong = searchArea.width.toLong() * searchArea.height.toLong()
+        if (areaSizeLong <= 0L || areaSizeLong > Int.MAX_VALUE) return Detection.NotFound
+        val areaSize = areaSizeLong.toInt()
+        val width = searchArea.width
+        val height = searchArea.height
+        val ignored = BooleanArray(areaSize)
+
+        for (area in ignoredAreas) {
+            val left = maxOf(area.left, searchArea.left)
+            val top = maxOf(area.top, searchArea.top)
+            val right = minOf(area.rightExclusive, searchArea.rightExclusive)
+            val bottom = minOf(area.bottomExclusive, searchArea.bottomExclusive)
+            if (right <= left || bottom <= top) continue
+            for (y in top until bottom) {
+                val row = (y - searchArea.top) * width
+                for (x in left until right) ignored[row + x - searchArea.left] = true
+            }
         }
 
-        val queue = IntArray(size)
-        val components = mutableListOf<Component>()
-        for (start in 0 until size) {
-            if (!white[start]) continue
-            var head = 0
-            var tail = 0
-            queue[tail++] = start
-            white[start] = false
-            var minX = start % w
-            var maxX = minX
-            var minY = start / w
-            var maxY = minY
-            var area = 0
-            while (head < tail) {
-                val index = queue[head++]
-                val x = index % w
-                val y = index / w
-                area++
-                minX = minOf(minX, x); maxX = maxOf(maxX, x)
-                minY = minOf(minY, y); maxY = maxOf(maxY, y)
-                for (dy in -1..1) for (dx in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val nx = x + dx
-                    val ny = y + dy
-                    if (nx !in 0 until w || ny !in 0 until h) continue
-                    val ni = ny * w + nx
-                    if (white[ni]) {
-                        white[ni] = false
-                        queue[tail++] = ni
-                    }
-                }
-            }
-            val cw = maxX - minX + 1
-            val ch = maxY - minY + 1
-            if (cw >= MIN_SIDE && ch >= MIN_SIDE &&
-                area.toDouble() / (cw * ch) >= MIN_DENSITY
-            ) {
-                components += Component(
-                    searchArea.left + minX, searchArea.top + minY, cw, ch, area
+        // Sum color edges along each display column/row. A real cell lattice
+        // produces periodic peaks even when neighboring cells have different
+        // colors and there are no explicit grid-line pixels.
+        val verticalEdges = DoubleArray(width)
+        val horizontalEdges = DoubleArray(height)
+        for (y in 0 until height) {
+            val row = y * width
+            val screenRow = (searchArea.top + y) * screenWidth
+            for (x in 1 until width) {
+                val index = row + x
+                if (ignored[index] || ignored[index - 1]) continue
+                val difference = colorDifference(
+                    pixels[screenRow + x],
+                    pixels[screenRow + x - 1]
                 )
+                if (difference >= MIN_EDGE_DIFFERENCE) verticalEdges[x] += difference.toDouble()
             }
         }
-        if (components.size < pattern.size) return Detection.NotFound
-
-        val matches = mutableListOf<Marker>()
-        for (anchor in components) {
-            val cellW = anchor.width.toDouble()
-            val cellH = anchor.height.toDouble()
-            val selected = mutableListOf<Component>()
-            var valid = true
-            for ((xUnits, yUnits) in pattern) {
-                val expectedX = anchor.centerX + xUnits * cellW
-                val expectedY = anchor.centerY + yUnits * cellH
-                val candidates = components.filter { candidate ->
-                    abs(candidate.centerX - expectedX) <= max(1.0, cellW * POSITION_TOLERANCE) &&
-                        abs(candidate.centerY - expectedY) <= max(1.0, cellH * POSITION_TOLERANCE) &&
-                        abs(candidate.width - cellW) <= max(1.0, cellW * SIZE_TOLERANCE) &&
-                        abs(candidate.height - cellH) <= max(1.0, cellH * SIZE_TOLERANCE)
-                }.sortedBy { abs(it.centerX - expectedX) + abs(it.centerY - expectedY) }
-                val found = candidates.firstOrNull { candidate -> selected.none { it === candidate } }
-                if (found == null) {
-                    valid = false
-                    break
-                }
-                selected += found
+        for (y in 1 until height) {
+            val row = y * width
+            val previousRow = row - width
+            val screenRow = (searchArea.top + y) * screenWidth
+            val previousScreenRow = screenRow - screenWidth
+            for (x in 0 until width) {
+                val index = row + x
+                if (ignored[index] || ignored[previousRow + x]) continue
+                val difference = colorDifference(
+                    pixels[screenRow + x],
+                    pixels[previousScreenRow + x]
+                )
+                if (difference >= MIN_EDGE_DIFFERENCE) horizontalEdges[y] += difference.toDouble()
             }
-            if (!valid) continue
+        }
 
-            // Reject a match if an extra bright component sits inside the
-            // marker's footprint; this reduces accidental matches on UI text.
-            val left = selected.minOf { it.left }
-            val top = selected.minOf { it.top }
-            val right = selected.maxOf { it.right }
-            val bottom = selected.maxOf { it.bottom }
-            val extras = components.filter { it.centerX >= left && it.centerX < right &&
-                it.centerY >= top && it.centerY < bottom }
-            if (extras.size != pattern.size) continue
+        val horizontal = findPeriod(verticalEdges) ?: return Detection.NotFound
+        val vertical = findPeriod(horizontalEdges) ?: return Detection.NotFound
+        val averagePitch = (horizontal.pitch + vertical.pitch) / 2.0
+        if (abs(horizontal.pitch - vertical.pitch) > maxOf(0.9, averagePitch * 0.18)) {
+            return Detection.NotFound
+        }
 
-            val avgW = selected.map { it.width.toDouble() }.average()
-            val avgH = selected.map { it.height.toDouble() }.average()
-            if (selected.any {
-                    abs(it.width - avgW) > max(1.0, avgW * SIZE_TOLERANCE) ||
-                    abs(it.height - avgH) > max(1.0, avgH * SIZE_TOLERANCE)
-                }
-            ) continue
+        // Pick the first detected vertical lattice line at the left of the
+        // canvas and the last detected horizontal line at its lower edge.
+        val left = searchArea.left + horizontal.phase
+        val lastRelativeY = searchArea.height - 1.0
+        val bottomSteps = floor((lastRelativeY - vertical.phase) / vertical.pitch)
+        val bottom = searchArea.top + vertical.phase + bottomSteps * vertical.pitch
+        if (left < searchArea.left || left >= searchArea.rightExclusive ||
+            bottom < searchArea.top || bottom >= searchArea.bottomExclusive
+        ) return Detection.NotFound
 
-            val horizontalSteps = listOf(
-                selected[2].centerX - selected[1].centerX,
-                selected[4].centerX - selected[3].centerX,
-                selected[5].centerX - selected[4].centerX,
-                selected[6].centerX - selected[5].centerX
+        return Detection.Found(
+            Alignment(
+                cellWidth = horizontal.pitch,
+                cellHeight = vertical.pitch,
+                leftGridLine = left,
+                bottomGridLine = bottom,
+                horizontalConfidence = horizontal.correlation,
+                verticalConfidence = vertical.correlation
             )
-            val pitchW = horizontalSteps.average() / 2.0
-            // The three rows are separated by two cells each.
-            val pitchH = ((selected[1].centerY - selected[0].centerY) +
-                (selected[3].centerY - selected[1].centerY)) / 4.0
-            if (pitchW < MIN_SIDE || pitchH < MIN_SIDE ||
-                abs(pitchW - pitchH) > max(1.0, (pitchW + pitchH) * 0.18)
-            ) continue
-
-            val bounds = Bounds(left, top, right - left, bottom - top)
-            val candidate = Marker(pitchW, pitchH, bounds)
-            if (matches.none { closeMarker(it, candidate) }) matches += candidate
-        }
-
-        return when (matches.size) {
-            0 -> Detection.NotFound
-            1 -> Detection.Found(matches.single())
-            else -> Detection.Ambiguous
-        }
+        )
     }
 
-    fun compare(
-        templateCellWidth: Double,
-        templateCellHeight: Double,
-        gameCellWidth: Double,
-        gameCellHeight: Double,
-        toleranceRatio: Double = DEFAULT_SCALE_TOLERANCE_RATIO
-    ): Advice {
-        if (templateCellWidth <= 0.0 || templateCellHeight <= 0.0 ||
-            gameCellWidth <= 0.0 || gameCellHeight <= 0.0
-        ) return Advice.CHECK_PROPORTIONS
-        val tx = max(MIN_SCALE_TOLERANCE_PX, gameCellWidth * toleranceRatio)
-        val ty = max(MIN_SCALE_TOLERANCE_PX, gameCellHeight * toleranceRatio)
-        val dx = templateCellWidth - gameCellWidth
-        val dy = templateCellHeight - gameCellHeight
-        return when {
-            dx < -tx && dy < -ty -> Advice.SHRINK_MAP
-            dx > tx && dy > ty -> Advice.ENLARGE_MAP
-            abs(dx) <= tx && abs(dy) <= ty -> Advice.MATCH
-            else -> Advice.CHECK_PROPORTIONS
+    private fun findPeriod(profile: DoubleArray): PeriodEstimate? {
+        val maxPitch = minOf(MAX_CELL_PITCH, (profile.size - 1) / 6.0)
+        if (maxPitch < MIN_CELL_PITCH) return null
+
+        val candidates = mutableListOf<Pair<Double, Double>>()
+        var pitch = MIN_CELL_PITCH
+        while (pitch <= maxPitch + 1e-6) {
+            candidates += pitch to correlation(profile, pitch)
+            pitch += PITCH_SEARCH_STEP
         }
+
+        val peaks = mutableListOf<Pair<Double, Double>>()
+        for (index in candidates.indices) {
+            val score = candidates[index].second
+            if (score < MIN_PERIOD_CORRELATION) continue
+            val previous = candidates.getOrNull(index - 1)?.second ?: Double.NEGATIVE_INFINITY
+            val next = candidates.getOrNull(index + 1)?.second ?: Double.NEGATIVE_INFINITY
+            if (score >= previous && score >= next) peaks += candidates[index]
+        }
+
+        // The fundamental cell spacing is the smallest strong periodic peak.
+        // Multiples of the cell pitch also correlate, so choosing the largest
+        // score would frequently double or triple the measured cell size.
+        for ((candidatePitch, score) in peaks.sortedBy { it.first }) {
+            val (phase, concentration) = findPhase(profile, candidatePitch)
+            if (concentration >= MIN_PHASE_CONCENTRATION) {
+                return PeriodEstimate(candidatePitch, score, phase, concentration)
+            }
+        }
+        return null
     }
 
-    private fun isWhite(argb: Int): Boolean {
-        val r = (argb shr 16) and 0xFF
-        val g = (argb shr 8) and 0xFF
-        val b = argb and 0xFF
-        return minOf(r, g, b) >= WHITE_MIN &&
-            maxOf(r, g, b) - minOf(r, g, b) <= WHITE_CHANNEL_SPREAD
+    private fun correlation(values: DoubleArray, lag: Double): Double {
+        val count = floor(values.size - lag).toInt()
+        if (count < 12) return Double.NEGATIVE_INFINITY
+
+        var sumA = 0.0
+        var sumB = 0.0
+        var sumAA = 0.0
+        var sumBB = 0.0
+        var sumAB = 0.0
+        for (index in 0 until count) {
+            val a = values[index]
+            val b = interpolate(values, index + lag)
+            sumA += a
+            sumB += b
+            sumAA += a * a
+            sumBB += b * b
+            sumAB += a * b
+        }
+
+        val covariance = sumAB - sumA * sumB / count
+        val varianceA = sumAA - sumA * sumA / count
+        val varianceB = sumBB - sumB * sumB / count
+        if (varianceA <= 1e-9 || varianceB <= 1e-9) return Double.NEGATIVE_INFINITY
+        return (covariance / sqrt(varianceA * varianceB)).coerceIn(-1.0, 1.0)
     }
 
-    private fun closeMarker(a: Marker, b: Marker): Boolean =
-        abs(a.bounds.left - b.bounds.left) <= 1 &&
-            abs(a.bounds.top - b.bounds.top) <= 1 &&
-            abs(a.cellWidth - b.cellWidth) < 0.75 &&
-            abs(a.cellHeight - b.cellHeight) < 0.75
+    private fun findPhase(profile: DoubleArray, pitch: Double): Pair<Double, Double> {
+        val averageEnergy = profile.average()
+        if (averageEnergy <= 1e-9) return 0.0 to 0.0
+
+        val steps = ceil(pitch / PITCH_SEARCH_STEP).toInt().coerceAtLeast(1)
+        var bestPhase = 0.0
+        var bestMean = 0.0
+        for (step in 0 until steps) {
+            val phase = step * pitch / steps
+            var position = phase
+            var sum = 0.0
+            var count = 0
+            while (position < profile.lastIndex) {
+                sum += interpolate(profile, position)
+                count++
+                position += pitch
+            }
+            if (count > 0) {
+                val mean = sum / count
+                if (mean > bestMean) {
+                    bestMean = mean
+                    bestPhase = phase
+                }
+            }
+        }
+        return bestPhase to (bestMean / averageEnergy)
+    }
+
+    private fun interpolate(values: DoubleArray, position: Double): Double {
+        val lower = floor(position).toInt().coerceIn(0, values.lastIndex)
+        val upper = (lower + 1).coerceAtMost(values.lastIndex)
+        val fraction = (position - lower).coerceIn(0.0, 1.0)
+        return values[lower] * (1.0 - fraction) + values[upper] * fraction
+    }
+
+    private fun colorDifference(first: Int, second: Int): Int {
+        val red = abs(((first shr 16) and 0xFF) - ((second shr 16) and 0xFF))
+        val green = abs(((first shr 8) and 0xFF) - ((second shr 8) and 0xFF))
+        val blue = abs((first and 0xFF) - (second and 0xFF))
+        return red + green + blue
+    }
 }
