@@ -219,7 +219,8 @@ object BoardScaleCalibrator {
             val topLeftCenterY = cornerCenterY - 4.0 * cellHeight
             val sampleRadiusX = floor(cellWidth * 0.18).toInt().coerceAtLeast(0)
             val sampleRadiusY = floor(cellHeight * 0.18).toInt().coerceAtLeast(0)
-            var minimumExpectedMatch = 1.0
+            var minimumHorizontalMatch = 1.0
+            var minimumVerticalMatch = 1.0
             var maximumUnexpectedMatch = 0.0
             var valid = true
 
@@ -235,7 +236,8 @@ object BoardScaleCalibrator {
                     )
                     val expected = column == 0 || row == 4
                     if (expected) {
-                        minimumExpectedMatch = minOf(minimumExpectedMatch, fraction)
+                        if (row == 4) minimumHorizontalMatch = minOf(minimumHorizontalMatch, fraction)
+                        if (column == 0) minimumVerticalMatch = minOf(minimumVerticalMatch, fraction)
                         if (fraction < MIN_EXPECTED_CELL_MATCH) valid = false
                     } else {
                         maximumUnexpectedMatch = maxOf(maximumUnexpectedMatch, fraction)
@@ -247,16 +249,19 @@ object BoardScaleCalibrator {
 
             val leftGridLine = searchArea.left + cornerCenterX - cellWidth / 2.0
             val bottomGridLine = searchArea.top + cornerCenterY + cellHeight / 2.0
-            val confidence = (minimumExpectedMatch -
+            val horizontalConfidence = (minimumHorizontalMatch -
                 maximumUnexpectedMatch * 0.25).coerceIn(0.0, 1.0)
+            val verticalConfidence = (minimumVerticalMatch -
+                maximumUnexpectedMatch * 0.25).coerceIn(0.0, 1.0)
+            val confidence = minOf(horizontalConfidence, verticalConfidence)
             val candidate = Candidate(
                 alignment = Alignment(
                     cellWidth = cellWidth,
                     cellHeight = cellHeight,
                     leftGridLine = leftGridLine,
                     bottomGridLine = bottomGridLine,
-                    horizontalConfidence = confidence,
-                    verticalConfidence = confidence
+                    horizontalConfidence = horizontalConfidence,
+                    verticalConfidence = verticalConfidence
                 ),
                 confidence = confidence,
                 componentSize = tail
