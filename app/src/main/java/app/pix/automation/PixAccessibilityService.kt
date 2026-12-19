@@ -873,6 +873,7 @@ class PixAccessibilityService : AccessibilityService() {
             scheduleNextCell()
         } else {
             guardPassActive = false
+            automationDrawing = false
             currentCell = 0
             saveProgressState()
             cancelNext()
@@ -1012,9 +1013,7 @@ class PixAccessibilityService : AccessibilityService() {
 
             guardMismatchCells.clear()
             var blocked = 0
-            var problem: String? = null
-            var problemCellX = -1
-            var problemCellY = -1
+            var uncertain = 0
             val total = gridWidth * gridHeight
             for (position in 0 until total) {
                 val index = drawOrder[position]
@@ -1028,57 +1027,50 @@ class PixAccessibilityService : AccessibilityService() {
                     continue
                 }
 
+                var confidentlyRecognized = true
                 val current = when (val recognized = recognizeCellAt(screen, cellX, cellY)) {
                     is PaletteRecognition.Exact -> recognized.hex
                     PaletteRecognition.EmptyCanvas -> null
                     is PaletteRecognition.Darkened -> {
-                        problem = "Клетка затемнена и не распознана надёжно."
-                        problemCellX = cellX
-                        problemCellY = cellY
+                        uncertain++
+                        confidentlyRecognized = false
                         null
                     }
                     is PaletteRecognition.Unknown -> {
-                        problem = "Цвет клетки не распознан надёжно."
-                        problemCellX = cellX
-                        problemCellY = cellY
+                        uncertain++
+                        confidentlyRecognized = false
                         null
                     }
                 }
-                if (problem != null) break
-
-                val target = targetColorForCell(cellX, cellY)
-                if (!current.equals(target, ignoreCase = true)) {
-                    guardMismatchCells.addLast(position)
+                if (confidentlyRecognized) {
+                    val target = targetColorForCell(cellX, cellY)
+                    if (!current.equals(target, ignoreCase = true)) {
+                        guardMismatchCells.addLast(position)
+                    }
                 }
             }
             screen.recycle()
 
             if (!running || paused) return@captureWithGuideHidden
-            if (problem != null) {
-                guardMismatchCells.clear()
-                publishAutomationStatus(
-                    "$problem Координаты: x=${problemCellX + 1}, y=${problemCellY + 1}. " +
-                        "Продолжаю проверку поля (повтор №${retryAttempt + 1})…"
-                )
-                handler.postDelayed({
-                    scanGuardPass(retryAttempt + 1)
-                }, CELL_COLOR_RECHECK_DELAY_MS)
-                return@captureWithGuideHidden
-            }
 
             skippedCells = blocked
             currentPhase = CellPhase.CHECK_CELL
             pendingTargetHex = null
             if (guardMismatchCells.isEmpty()) {
                 guardPassActive = false
+                automationDrawing = false
                 currentCell = 0
                 saveProgressState()
-                publishAutomationStatus("Защита активна: все доступные пиксели совпадают. Продолжаю проверку.")
+                if (uncertain == 0) {
+                    publishAutomationStatus("Защита активна: все доступные пиксели совпадают. Продолжаю проверку.")
+                } else {
+                    publishAutomationStatus("Защита активна. Не удалось уверенно распознать клеток: $uncertain. Повторно проверю их на следующем снимке.")
+                }
                 cancelNext()
                 nextCellRunnable = Runnable {
                     nextCellRunnable = null
                     processNextCell()
-                }.also { handler.post(it) }
+                }.also { handler.postDelayed(it, if (uncertain == 0) GUARD_IDLE_RECHECK_DELAY_MS else CELL_COLOR_RECHECK_DELAY_MS) }
             } else {
                 guardPassActive = true
                 currentCell = guardMismatchCells.removeFirst()
@@ -1382,6 +1374,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val SCREENSHOT_RETRY_MAX_DELAY_MS = 5_000L
         private const val CELL_COLOR_RECHECK_DELAY_MS = 1_100L
         private const val START_AFTER_ALIGNMENT_DELAY_MS = 350L
+        private const val GUARD_IDLE_RECHECK_DELAY_MS = 2_500L
     }
 
     private enum class CellPhase(val value: Int) {
