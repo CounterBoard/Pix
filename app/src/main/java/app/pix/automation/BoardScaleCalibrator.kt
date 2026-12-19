@@ -64,7 +64,7 @@ object BoardScaleCalibrator {
     private const val BACKGROUND = 0xFF070710.toInt()
     private const val MARKER_COLOR_TOLERANCE = 42.0
     private const val BACKGROUND_TOLERANCE = 22.0
-    private const val MIN_COMPONENT_SIDE_PX = 4
+    private const val MIN_COMPONENT_SIDE_PX = 2
     private const val MIN_COMPONENT_DENSITY = 0.58
     private const val GEOMETRY_TOLERANCE_RATIO = 0.18
     private const val MIN_BACKGROUND_RING_RATIO = 0.96
@@ -298,13 +298,13 @@ object BoardScaleCalibrator {
         first.centerY > second.centerY
 
     private fun sameRow(first: Component, second: Component): Boolean =
-        abs(first.centerY - second.centerY) <= max(2.0, first.height * 0.18)
+        abs(first.centerY - second.centerY) <= max(0.75, first.height * 0.18)
 
     private fun sameColumn(first: Component, second: Component): Boolean =
-        abs(first.centerX - second.centerX) <= max(2.0, first.width * 0.18)
+        abs(first.centerX - second.centerX) <= max(0.75, first.width * 0.18)
 
     private fun closeEnough(first: Double, second: Double, ratio: Double): Boolean =
-        abs(first - second) <= max(2.0, (first + second) / 2.0 * ratio)
+        abs(first - second) <= max(0.75, (first + second) / 2.0 * ratio)
 
     private fun componentSizesConsistent(
         red: Component,
