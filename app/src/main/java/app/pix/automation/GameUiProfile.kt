@@ -204,7 +204,7 @@ object GameUiProfile {
         val white = colorButtonBorderWhiteSamples(bitmap)
         val placePoint = point(505f, 1294f, size)
         val place = sample(bitmap, placePoint)
-        return "Кадр ${bitmap.width}×${bitmap.height}; рамка «Цвет» $white/$samples; " +
+        return "Кадр ${bitmap.width}×${bitmap.height}; рамка «Цвет» $white/$COLOR_BUTTON_BORDER_SAMPLES; " +
             "пиксель кнопки «Поставить» RGB(${place?.red},${place?.green},${place?.blue}); " +
             "палитра=${paletteOpen(bitmap)}"
     }
