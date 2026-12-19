@@ -67,7 +67,7 @@ object BoardScaleCalibrator {
     private const val MIN_COMPONENT_SIDE_PX = 4
     private const val MIN_COMPONENT_DENSITY = 0.58
     private const val GEOMETRY_TOLERANCE_RATIO = 0.18
-    private const val MIN_BACKGROUND_RING_RATIO = 0.90
+    private const val MIN_BACKGROUND_RING_RATIO = 0.96
     private const val DEFAULT_SCALE_TOLERANCE_RATIO = 0.05
     private const val MIN_SCALE_TOLERANCE_PX = 0.75
 
