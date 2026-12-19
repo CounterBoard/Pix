@@ -44,6 +44,9 @@ class PixAccessibilityService : AccessibilityService() {
     private var stopAfterCurrentCell = false
     private var guardPassActive = false
     private val guardMismatchCells = java.util.ArrayDeque<Int>()
+    private val drawingPassCells = java.util.ArrayDeque<Pair<Int, PaletteRecognition>>()
+    private var drawingPassActive = false
+    private var drawingPassRetry = 0
     private var targetHexByCell: Array<String>? = null
     // currentCell is a position in this precomputed route, not a row-major index.
     private var drawOrder = IntArray(0)
@@ -299,6 +302,8 @@ class PixAccessibilityService : AccessibilityService() {
         targetHexByCell = templateColors
         guardPassActive = false
         guardMismatchCells.clear()
+        drawingPassActive = false
+        drawingPassCells.clear()
 
         val progress = getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE)
         val savedFingerprint = progress.getInt(PROGRESS_ORDER_FINGERPRINT, Int.MIN_VALUE)
@@ -387,6 +392,10 @@ class PixAccessibilityService : AccessibilityService() {
             scanGuardPass()
             return
         }
+        if (!guardMode && currentPhase == CellPhase.CHECK_CELL && !drawingPassActive) {
+            scanDrawingPass()
+            return
+        }
         if (currentPhase != CellPhase.CHECK_CELL) {
             continueCurrentCell()
             return
@@ -395,6 +404,37 @@ class PixAccessibilityService : AccessibilityService() {
         if (currentCell >= total) {
             running = false
             toast("Готово! Пропущено клеток из-за интерфейса: $skippedCells.")
+            return
+        }
+
+        if (!guardMode && drawingPassActive) {
+            val next = drawingPassCells.pollFirst()
+            if (next == null) {
+                drawingPassActive = false
+                currentCell = 0
+                saveProgressState()
+                handler.postDelayed({ processNextCell() }, CELL_COLOR_RECHECK_DELAY_MS)
+                return
+            }
+            val (position, recognition) = next
+            currentCell = position
+            val flatCellIndex = drawOrder.getOrNull(position) ?: run {
+                pauseDrawing("Не удалось прочитать маршрут пикселизации.")
+                return
+            }
+            val cellX = flatCellIndex % gridWidth
+            val cellY = flatCellIndex / gridWidth
+            val point = cellCenter(cellX, cellY)
+            val size = GameUiProfile.ScreenSize(
+                (guideX + guideWidth).coerceAtLeast(1),
+                (guideY + guideHeight).coerceAtLeast(1)
+            )
+            if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) {
+                skippedCells++
+                processNextCell()
+                return
+            }
+            handleCurrentCellRecognition(cellX, cellY, point, size, recognition, retryAttempt = 0)
             return
         }
 
@@ -454,13 +494,21 @@ class PixAccessibilityService : AccessibilityService() {
                     is PaletteRecognition.Unknown -> "Цвет клетки пока не распознан."
                     else -> "Цвет клетки не удалось проверить."
                 }
-                publishAutomationStatus(
-                    "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
-                        "Продолжаю распознавание (повтор №${retryAttempt + 1})…"
-                )
-                handler.postDelayed({
-                    retryCurrentCellRecognition(cellX, cellY, retryAttempt + 1)
-                }, CELL_COLOR_RECHECK_DELAY_MS)
+                if (drawingPassActive && !guardMode) {
+                    publishAutomationStatus(
+                        "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
+                            "Отложил клетку и продолжаю остальные…"
+                    )
+                    processNextCell()
+                } else {
+                    publishAutomationStatus(
+                        "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
+                            "Продолжаю распознавание (повтор №${retryAttempt + 1})…"
+                    )
+                    handler.postDelayed({
+                        retryCurrentCellRecognition(cellX, cellY, retryAttempt + 1)
+                    }, CELL_COLOR_RECHECK_DELAY_MS)
+                }
                 return
             }
         }
@@ -701,6 +749,12 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (drawingPassActive) {
+            currentPhase = CellPhase.CHECK_CELL
+            pendingTargetHex = null
+            processNextCell()
+            return
+        }
         currentCell++
         saveProgressState()
         getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE).edit()
@@ -764,6 +818,73 @@ class PixAccessibilityService : AccessibilityService() {
     private fun targetColorForCell(cellX: Int, cellY: Int): String? {
         val index = cellY * gridWidth + cellX
         return targetHexByCell?.getOrNull(index)
+    }
+
+    /**
+     * Classifies the board from one screenshot. Cells sharing an edge are split
+     * across batches; uncertain cells are reconsidered on the next fresh pass.
+     */
+    private fun scanDrawingPass() {
+        if (!running || paused) return
+        captureWithGuideHidden { screen ->
+            if (!running || paused) { screen.recycle(); return@captureWithGuideHidden }
+            val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            if (GameUiProfile.paletteOpen(screen)) {
+                screen.recycle(); pauseDrawing("Открыта палитра. Закройте её и нажмите ▶ для продолжения."); return@captureWithGuideHidden
+            }
+            if (!GameUiProfile.isPixelBattleScreen(screen)) {
+                screen.recycle(); pauseDrawing("Интерфейс Pixel Battle изменился или свернут. Расстановка остановлена."); return@captureWithGuideHidden
+            }
+            val candidates = mutableListOf<Pair<Int, PaletteRecognition>>()
+            var uncertain = 0
+            var blocked = 0
+            val total = gridWidth * gridHeight
+            for (position in 0 until total) {
+                val index = drawOrder[position]
+                val x = index % gridWidth
+                val y = index / gridWidth
+                val point = cellCenter(x, y)
+                if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) { blocked++; continue }
+                val recognized = recognizeCellAt(screen, x, y)
+                when (recognized) {
+                    is PaletteRecognition.Exact -> if (!recognized.hex.equals(targetColorForCell(x, y), ignoreCase = true)) candidates += position to recognized
+                    PaletteRecognition.EmptyCanvas -> if (targetColorForCell(x, y) != null) candidates += position to recognized
+                    is PaletteRecognition.Darkened, is PaletteRecognition.Unknown -> uncertain++
+                }
+            }
+            screen.recycle()
+            if (!running || paused) return@captureWithGuideHidden
+
+            // Greedy independent set: no two selected cells are orthogonal neighbors.
+            val selected = mutableListOf<Pair<Int, PaletteRecognition>>()
+            val selectedIndices = mutableSetOf<Int>()
+            for (candidate in candidates) {
+                val index = drawOrder[candidate.first]
+                val x = index % gridWidth
+                val y = index / gridWidth
+                val adjacent = listOf((x - 1) to y, (x + 1) to y, x to (y - 1), x to (y + 1)).any { (nx, ny) ->
+                    nx in 0 until gridWidth && ny in 0 until gridHeight && (ny * gridWidth + nx) in selectedIndices
+                }
+                if (!adjacent) { selected += candidate; selectedIndices += index }
+            }
+            drawingPassCells.clear()
+            selected.forEach { drawingPassCells.addLast(it) }
+            drawingPassActive = drawingPassCells.isNotEmpty()
+            skippedCells = blocked
+            currentPhase = CellPhase.CHECK_CELL
+            pendingTargetHex = null
+            currentCell = 0
+            saveProgressState()
+            if (drawingPassActive) {
+                drawingPassRetry = 0
+                publishAutomationStatus("Проверка по одному снимку: к исправлению ${selected.size}, не распознано ${uncertain}. Соседние клетки отложены.")
+                processNextCell()
+            } else {
+                drawingPassRetry++
+                publishAutomationStatus("Ожидаю распознавания отложенных клеток: ${uncertain}. Повторная проверка №${drawingPassRetry}…")
+                handler.postDelayed({ processNextCell() }, CELL_COLOR_RECHECK_DELAY_MS)
+            }
+        }
     }
 
     private fun scanGuardPass(retryAttempt: Int = 0) {
@@ -1059,6 +1180,8 @@ class PixAccessibilityService : AccessibilityService() {
         if (!guardMode) stopAfterCurrentCell = false
         guardPassActive = false
         guardMismatchCells.clear()
+        drawingPassActive = false
+        drawingPassCells.clear()
         cancelNext()
         toast(message)
     }
@@ -1070,6 +1193,8 @@ class PixAccessibilityService : AccessibilityService() {
         stopAfterCurrentCell = false
         guardPassActive = false
         guardMismatchCells.clear()
+        drawingPassActive = false
+        drawingPassCells.clear()
         cancelNext()
         currentCell = 0
         skippedCells = 0
