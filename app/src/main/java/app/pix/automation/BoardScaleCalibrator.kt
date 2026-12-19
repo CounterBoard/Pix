@@ -169,16 +169,16 @@ object BoardScaleCalibrator {
                 }
             ) continue
 
-            val measuredW = (selected[1].centerX - selected[0].centerX +
-                (selected[2].centerX - selected[1].centerX) +
-                (selected[4].centerX - selected[3].centerX) +
-                (selected[5].centerX - selected[4].centerX) +
-                (selected[6].centerX - selected[5].centerX)) / 5.0
-            val measuredH = ((selected[1].centerY - selected[0].centerY) +
+            val horizontalSteps = listOf(
+                selected[2].centerX - selected[1].centerX,
+                selected[4].centerX - selected[3].centerX,
+                selected[5].centerX - selected[4].centerX,
+                selected[6].centerX - selected[5].centerX
+            )
+            val pitchW = horizontalSteps.average() / 2.0
+            // The three rows are separated by two cells each.
+            val pitchH = ((selected[1].centerY - selected[0].centerY) +
                 (selected[3].centerY - selected[1].centerY)) / 4.0
-            // Horizontal steps are two cells; vertical rows are also two cells.
-            val pitchW = measuredW / 2.0
-            val pitchH = measuredH
             if (pitchW < MIN_SIDE || pitchH < MIN_SIDE ||
                 abs(pitchW - pitchH) > max(1.0, (pitchW + pitchH) * 0.18)
             ) continue
