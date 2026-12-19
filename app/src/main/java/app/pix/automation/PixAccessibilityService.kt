@@ -456,7 +456,6 @@ class PixAccessibilityService : AccessibilityService() {
             }
 
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-            drawingPassScreenSize = size
             if (GameUiProfile.paletteOpen(screen)) {
                 screen.recycle()
                 pauseDrawing("Открыта палитра. Закройте её и нажмите ▶ для продолжения.")
@@ -835,6 +834,7 @@ class PixAccessibilityService : AccessibilityService() {
         captureWithGuideHidden { screen ->
             if (!running || paused) { screen.recycle(); return@captureWithGuideHidden }
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            drawingPassScreenSize = size
             if (GameUiProfile.paletteOpen(screen)) {
                 screen.recycle(); pauseDrawing("Открыта палитра. Закройте её и нажмите ▶ для продолжения."); return@captureWithGuideHidden
             }
