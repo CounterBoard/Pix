@@ -65,7 +65,7 @@ class PixAccessibilityService : AccessibilityService() {
                 ACTION_START_DRAW -> startDrawing()
                 ACTION_STOP_DRAW -> stopDrawing()
                 ACTION_TOGGLE_GUARD -> toggleGuardMode()
-                ACTION_CALIBRATE_SCALE -> calibrateScale()
+                ACTION_AUTO_ALIGN_TEMPLATE -> autoAlignTemplate()
             }
         }
     }
@@ -129,13 +129,14 @@ class PixAccessibilityService : AccessibilityService() {
 
 
     /**
-     * One-shot scale calibration. It never places pixels or changes the
-     * template geometry; it compares the prepared overlay's cell dimensions
-     * with the measured pitch of the user's 2×2 marker on the game board.
+     * Automatically aligns the template to the visible Pixel Battle cell grid.
+     * The bottom-left corner of the template is anchored to the detected
+     * bottom-left grid intersection; its dimensions are replaced with the
+     * measured game-cell pitch multiplied by the template grid dimensions.
      */
-    private fun calibrateScale() {
+    private fun autoAlignTemplate() {
         if (running) {
-            toast("Сначала остановите рисование или защиту, затем проверьте масштаб.")
+            toast("Сначала остановите рисование или защиту, затем совместите шаблон.")
             return
         }
 
@@ -157,7 +158,7 @@ class PixAccessibilityService : AccessibilityService() {
 
         running = true
         paused = false
-        toast("Ищу белый калибровочный узор 1–2–4 на игровом поле…")
+        toast("Ищу границы игровых квадратов в левом нижнем углу поля…")
         captureWithGuideHidden { screen ->
             if (!running || paused) {
                 screen.recycle()
@@ -165,14 +166,30 @@ class PixAccessibilityService : AccessibilityService() {
             }
 
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-            val bounds = GameUiProfile.calibrationSearchRect(size)
+            val search = GameUiProfile.calibrationSearchRect(size)
             val pixels = IntArray(screen.width * screen.height)
             screen.getPixels(pixels, 0, screen.width, 0, 0, screen.width, screen.height)
-            val detection = BoardScaleCalibrator.detect(
+
+            val ignoredAreas = mutableListOf<BoardScaleCalibrator.Bounds>()
+            val hud = GameUiProfile.coordinateHudRect(size)
+            ignoredAreas += BoardScaleCalibrator.Bounds(hud.left, hud.top, hud.width, hud.height)
+
+            val controlX = prefs.getInt(TemplateOverlayService.KEY_CONTROL_X, -1)
+            val controlY = prefs.getInt(TemplateOverlayService.KEY_CONTROL_Y, -1)
+            val controlWidth = prefs.getInt(TemplateOverlayService.KEY_CONTROL_WIDTH, 0)
+            val controlHeight = prefs.getInt(TemplateOverlayService.KEY_CONTROL_HEIGHT, 0)
+            if (controlX >= 0 && controlY >= 0 && controlWidth > 0 && controlHeight > 0) {
+                ignoredAreas += BoardScaleCalibrator.Bounds(
+                    controlX, controlY, controlWidth, controlHeight
+                )
+            }
+
+            val detection = BoardScaleCalibrator.detectGrid(
                 screen.width,
                 screen.height,
                 pixels,
-                BoardScaleCalibrator.Bounds(bounds.left, bounds.top, bounds.width, bounds.height)
+                BoardScaleCalibrator.Bounds(search.left, search.top, search.width, search.height),
+                ignoredAreas
             )
             screen.recycle()
 
@@ -180,44 +197,45 @@ class PixAccessibilityService : AccessibilityService() {
             paused = false
             when (detection) {
                 BoardScaleCalibrator.Detection.NotFound -> toast(
-                    "Белый узор 1–2–4 не найден. Проверьте, что на поле видны все 7 белых клеток, " +
-                        "а между ними остаются тёмные промежутки."
-                )
-                BoardScaleCalibrator.Detection.Ambiguous -> toast(
-                    "Найдено несколько белых узоров 1–2–4. Оставьте на поле только один."
+                    "Не удалось надёжно определить сетку. Нужен участок поля с видимыми границами игровых квадратов."
                 )
                 is BoardScaleCalibrator.Detection.Found -> {
-                    val marker = detection.marker
-                    val templateCellWidth = guideWidth.toDouble() / gridWidth
-                    val templateCellHeight = guideHeight.toDouble() / gridHeight
-                    val advice = BoardScaleCalibrator.compare(
-                        templateCellWidth,
-                        templateCellHeight,
-                        marker.cellWidth,
-                        marker.cellHeight
-                    )
-                    val templateSize = String.format(
-                        java.util.Locale.US, "%.1f×%.1f",
-                        templateCellWidth, templateCellHeight
-                    )
-                    val gameSize = String.format(
-                        java.util.Locale.US, "%.1f×%.1f",
-                        marker.cellWidth, marker.cellHeight
-                    )
-                    when (advice) {
-                        BoardScaleCalibrator.Advice.SHRINK_MAP -> toast(
-                            "Уменьшите карту. Клетка шаблона $templateSize px; игровая клетка $gameSize px."
+                    val grid = detection.alignment
+                    val left = grid.leftGridLine.roundToInt()
+                    val bottom = grid.bottomGridLine.roundToInt()
+                    val width = (grid.cellWidth * gridWidth).roundToInt()
+                    val height = (grid.cellHeight * gridHeight).roundToInt()
+                    val top = bottom - height
+                    val fitsBoard = width > 0 && height > 0 &&
+                        left >= search.left &&
+                        left + width <= search.left + search.width &&
+                        top >= search.top &&
+                        bottom <= search.top + search.height
+
+                    if (!fitsBoard) {
+                        toast(
+                            "Сетка найдена, но шаблон целиком не помещается в видимую область поля. " +
+                                "Уменьшите масштаб карты и повторите."
                         )
-                        BoardScaleCalibrator.Advice.ENLARGE_MAP -> toast(
-                            "Увеличьте карту. Клетка шаблона $templateSize px; игровая клетка $gameSize px."
-                        )
-                        BoardScaleCalibrator.Advice.MATCH -> toast(
-                            "Масштаб совпадает. Шаблон $templateSize px; игровая клетка $gameSize px."
-                        )
-                        BoardScaleCalibrator.Advice.CHECK_PROPORTIONS -> toast(
-                            "Размеры по горизонтали и вертикали различаются. Проверьте пропорции шаблона и карты."
-                        )
+                        return@captureWithGuideHidden
                     }
+
+                    sendBroadcast(
+                        Intent(TemplateOverlayService.ACTION_APPLY_AUTO_ALIGNMENT)
+                            .setPackage(packageName)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_X, left)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_Y, top)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_WIDTH, width)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_HEIGHT, height)
+                    )
+                    val cellSize = String.format(
+                        java.util.Locale.US, "%.2f",
+                        (grid.cellWidth + grid.cellHeight) / 2.0
+                    )
+                    toast(
+                        "Шаблон автоматически совмещён с сеткой: клетка ${cellSize} px. " +
+                            "Левый нижний угол закреплён."
+                    )
                 }
             }
         }
@@ -431,25 +449,18 @@ class PixAccessibilityService : AccessibilityService() {
             is PaletteRecognition.Exact -> recognition.hex
             PaletteRecognition.EmptyCanvas -> null
             is PaletteRecognition.Darkened, is PaletteRecognition.Unknown -> {
-                if (retryAttempt < MAX_CELL_COLOR_RETRIES) {
-                    publishAutomationStatus(
-                        "Цвет клетки (${cellX + 1}, ${cellY + 1}) распознан неуверенно. " +
-                            "Повторная проверка ${retryAttempt + 1}/$MAX_CELL_COLOR_RETRIES…"
-                    )
-                    handler.postDelayed({
-                        retryCurrentCellRecognition(cellX, cellY, retryAttempt + 1)
-                    }, CELL_COLOR_RECHECK_DELAY_MS)
-                } else {
-                    val reason = when (recognition) {
-                        is PaletteRecognition.Darkened -> "Клетка остаётся затемнённой."
-                        is PaletteRecognition.Unknown -> "Цвет клетки остаётся нераспознанным."
-                        else -> "Цвет клетки не удалось проверить."
-                    }
-                    pauseDrawing(
-                        "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
-                            "Проверьте совмещение шаблона и масштаб."
-                    )
+                val reason = when (recognition) {
+                    is PaletteRecognition.Darkened -> "Клетка затемнена."
+                    is PaletteRecognition.Unknown -> "Цвет клетки пока не распознан."
+                    else -> "Цвет клетки не удалось проверить."
                 }
+                publishAutomationStatus(
+                    "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
+                        "Продолжаю распознавание (повтор №${retryAttempt + 1})…"
+                )
+                handler.postDelayed({
+                    retryCurrentCellRecognition(cellX, cellY, retryAttempt + 1)
+                }, CELL_COLOR_RECHECK_DELAY_MS)
                 return
             }
         }
@@ -826,20 +837,13 @@ class PixAccessibilityService : AccessibilityService() {
             if (!running || paused) return@captureWithGuideHidden
             if (problem != null) {
                 guardMismatchCells.clear()
-                if (retryAttempt < MAX_CELL_COLOR_RETRIES) {
-                    publishAutomationStatus(
-                        "$problem Проверяю поле повторно: " +
-                            "${retryAttempt + 1}/$MAX_CELL_COLOR_RETRIES…"
-                    )
-                    handler.postDelayed({
-                        scanGuardPass(retryAttempt + 1)
-                    }, CELL_COLOR_RECHECK_DELAY_MS)
-                } else {
-                    pauseDrawing(
-                        "$problem Координаты: x=${problemCellX + 1}, y=${problemCellY + 1}. " +
-                            "Проверьте совмещение шаблона и масштаб."
-                    )
-                }
+                publishAutomationStatus(
+                    "$problem Координаты: x=${problemCellX + 1}, y=${problemCellY + 1}. " +
+                        "Продолжаю проверку поля (повтор №${retryAttempt + 1})…"
+                )
+                handler.postDelayed({
+                    scanGuardPass(retryAttempt + 1)
+                }, CELL_COLOR_RECHECK_DELAY_MS)
                 return@captureWithGuideHidden
             }
 
@@ -1025,9 +1029,9 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Samples the center and four inner diagonal points of one logical cell.
-     * Offsets are capped so even a small cell is never sampled outside its
-     * own rectangle.
+     * Read exactly the center pixel of one logical board cell. Sampling the
+     * diagonals can cross into neighboring cells when the map is zoomed out,
+     * so a single center sample is the authoritative color observation.
      */
     private fun recognizeCellAt(
         bitmap: Bitmap,
@@ -1035,27 +1039,9 @@ class PixAccessibilityService : AccessibilityService() {
         cellY: Int
     ): PaletteRecognition {
         val center = cellCenter(cellX, cellY)
-        val cellWidth = guideWidth.toFloat() / gridWidth
-        val cellHeight = guideHeight.toFloat() / gridHeight
-        val maxOffsetX = ((cellWidth - 1f) / 2f).coerceAtLeast(0f).toInt()
-        val maxOffsetY = ((cellHeight - 1f) / 2f).coerceAtLeast(0f).toInt()
-        val offsetX = (cellWidth * CELL_SAMPLE_OFFSET_RATIO).roundToInt()
-            .coerceAtMost(maxOffsetX)
-        val offsetY = (cellHeight * CELL_SAMPLE_OFFSET_RATIO).roundToInt()
-            .coerceAtMost(maxOffsetY)
-        val centerX = center.x.roundToInt()
-        val centerY = center.y.roundToInt()
-        val offsets = arrayOf(
-            0 to 0,
-            -offsetX to -offsetY,
-            offsetX to -offsetY,
-            -offsetX to offsetY,
-            offsetX to offsetY
-        )
-        val samples = offsets.map { (dx, dy) ->
-            sampleAt(bitmap, centerX + dx, centerY + dy)
-        }
-        return BoardColorRecognition.recognize(samples)
+        val centerX = center.x.roundToInt().coerceIn(0, bitmap.width - 1)
+        val centerY = center.y.roundToInt().coerceIn(0, bitmap.height - 1)
+        return BoardColorRecognition.recognize(sampleAt(bitmap, centerX, centerY))
     }
 
     private fun sampleAt(bitmap: Bitmap, x: Int, y: Int): app.pix.model.RgbSample {
@@ -1134,7 +1120,7 @@ class PixAccessibilityService : AccessibilityService() {
         const val ACTION_START_DRAW = "app.pix.automation.START_DRAW"
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
         const val ACTION_TOGGLE_GUARD = "app.pix.automation.TOGGLE_GUARD"
-        const val ACTION_CALIBRATE_SCALE = "app.pix.automation.CALIBRATE_SCALE"
+        const val ACTION_AUTO_ALIGN_TEMPLATE = "app.pix.automation.AUTO_ALIGN_TEMPLATE"
 
         const val PROGRESS_PREFS = "pix_drawing_progress"
         const val PROGRESS_CELL = "current_cell"
@@ -1153,9 +1139,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val SCREENSHOT_IN_FLIGHT_RECHECK_MS = 100L
         private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
         private const val SCREENSHOT_RETRY_MAX_DELAY_MS = 5_000L
-        private const val MAX_CELL_COLOR_RETRIES = 2
-        private const val CELL_COLOR_RECHECK_DELAY_MS = 250L
-        private const val CELL_SAMPLE_OFFSET_RATIO = 0.22f
+        private const val CELL_COLOR_RECHECK_DELAY_MS = 1_100L
     }
 
     private enum class CellPhase(val value: Int) {
