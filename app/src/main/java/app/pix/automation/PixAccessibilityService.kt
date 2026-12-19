@@ -47,6 +47,7 @@ class PixAccessibilityService : AccessibilityService() {
     private val drawingPassCells = java.util.ArrayDeque<Pair<Int, PaletteRecognition>>()
     private var drawingPassActive = false
     private var drawingPassRetry = 0
+    private var drawingPassScreenSize: GameUiProfile.ScreenSize? = null
     private var targetHexByCell: Array<String>? = null
     // currentCell is a position in this precomputed route, not a row-major index.
     private var drawOrder = IntArray(0)
@@ -114,12 +115,16 @@ class PixAccessibilityService : AccessibilityService() {
             stopAfterCurrentCell = false
             guardPassActive = false
             guardMismatchCells.clear()
+            drawingPassActive = false
+            drawingPassCells.clear()
             toast("Защита включена. Pix будет непрерывно проверять и исправлять шаблон.")
             if (!running) startDrawing()
         } else {
             guardMode = false
             guardPassActive = false
             guardMismatchCells.clear()
+            drawingPassActive = false
+            drawingPassCells.clear()
             if (running) {
                 stopAfterCurrentCell = true
                 toast("Защита выключена. Pix завершит текущий пиксель и остановит проверку.")
@@ -425,10 +430,10 @@ class PixAccessibilityService : AccessibilityService() {
             val cellX = flatCellIndex % gridWidth
             val cellY = flatCellIndex / gridWidth
             val point = cellCenter(cellX, cellY)
-            val size = GameUiProfile.ScreenSize(
-                (guideX + guideWidth).coerceAtLeast(1),
-                (guideY + guideHeight).coerceAtLeast(1)
-            )
+            val size = drawingPassScreenSize ?: run {
+                pauseDrawing("Не удалось определить размер снимка экрана.")
+                return
+            }
             if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) {
                 skippedCells++
                 processNextCell()
@@ -451,6 +456,7 @@ class PixAccessibilityService : AccessibilityService() {
             }
 
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+            drawingPassScreenSize = size
             if (GameUiProfile.paletteOpen(screen)) {
                 screen.recycle()
                 pauseDrawing("Открыта палитра. Закройте её и нажмите ▶ для продолжения.")
@@ -879,6 +885,10 @@ class PixAccessibilityService : AccessibilityService() {
                 drawingPassRetry = 0
                 publishAutomationStatus("Проверка по одному снимку: к исправлению ${selected.size}, не распознано ${uncertain}. Соседние клетки отложены.")
                 processNextCell()
+            } else if (uncertain == 0) {
+                drawingPassRetry = 0
+                running = false
+                toast("Готово! Все доступные клетки совпадают. Пропущено из-за интерфейса: $skippedCells.")
             } else {
                 drawingPassRetry++
                 publishAutomationStatus("Ожидаю распознавания отложенных клеток: ${uncertain}. Повторная проверка №${drawingPassRetry}…")
