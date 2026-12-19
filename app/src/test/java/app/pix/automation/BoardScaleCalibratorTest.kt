@@ -36,7 +36,7 @@ class BoardScaleCalibratorTest {
     fun rejectsIncompletePattern() {
         val image = markerImage(5)
         // Remove one of the four cells in the bottom row.
-        fill(image.pixels, image.width, 40 + 4 * 10, 40 + 4 * 10, 5, 5, 0xFF070710.toInt())
+        fill(image.pixels, image.width, 40 + 6 * 5, 40 + 4 * 5, 5, 5, 0xFF070710.toInt())
         assertEquals(BoardScaleCalibrator.Detection.NotFound, detect(image))
     }
 
