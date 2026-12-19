@@ -46,7 +46,7 @@ class PixelDrawOrderTest {
 
         // The lower-left E patch is the first connected region and is fully
         // traversed before any cell from another color region.
-        assertArrayEquals(intArrayOf(8, 9, 10), order.take(3).toIntArray())
+        assertArrayEquals(intArrayOf(8, 10, 9), order.take(3).toIntArray())
 
         val regionOf = IntArray(colors.size) { -1 }
         var regionId = 0
@@ -85,6 +85,54 @@ class PixelDrawOrderTest {
                 previousRegion = currentRegion
             }
         }
+    }
+
+    @Test
+    fun eachConnectedFigureUsesTwoChessboardPasses() {
+        val width = 4
+        val height = 3
+        val colors = Array(width * height) { "#FFFFFF" }
+        val order = PixelDrawOrder.create(width, height, colors)
+        val firstPass = order.take(colors.size / 2)
+
+        assertEquals((height - 1) * width, order.first())
+        for (i in firstPass.indices) {
+            for (j in i + 1 until firstPass.size) {
+                val x1 = firstPass[i] % width
+                val y1 = firstPass[i] / width
+                val x2 = firstPass[j] % width
+                val y2 = firstPass[j] / width
+                assertTrue("First checkerboard pass must not contain edge neighbours",
+                    kotlin.math.abs(x1 - x2) + kotlin.math.abs(y1 - y2) != 1)
+            }
+        }
+    }
+
+    @Test
+    fun calibrationMarkerAndOneCellBorderAreReservedForTheEnd() {
+        val width = 10
+        val height = 10
+        val colors = Array(width * height) { "#FFFFFF" }
+        val order = PixelDrawOrder.create(width, height, colors)
+
+        val firstReservedPosition = order.indexOfFirst { index ->
+            PixelDrawOrder.isCalibrationReserveCell(index % width, index / width, width, height)
+        }
+        assertTrue("The ordinary artwork must be drawn before the marker zone",
+            firstReservedPosition > 0)
+        for (position in 0 until firstReservedPosition) {
+            val index = order[position]
+            assertTrue(!PixelDrawOrder.isCalibrationReserveCell(
+                index % width, index / width, width, height
+            ))
+        }
+        for (position in firstReservedPosition until order.size) {
+            val index = order[position]
+            assertTrue(PixelDrawOrder.isCalibrationReserveCell(
+                index % width, index / width, width, height
+            ))
+        }
+        assertTrue(PixelDrawOrder.isValid(order, colors.size))
     }
 
     @Test
