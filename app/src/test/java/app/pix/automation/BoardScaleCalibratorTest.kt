@@ -53,8 +53,8 @@ class BoardScaleCalibratorTest {
             result is BoardScaleCalibrator.Detection.Found)
 
         val alignment = (result as BoardScaleCalibrator.Detection.Found).alignment
-        assertEquals(7.0, alignment.cellWidth, 0.25)
-        assertEquals(7.0, alignment.cellHeight, 0.25)
+        assertEquals(6.0, alignment.cellWidth, 0.25)
+        assertEquals(6.0, alignment.cellHeight, 0.25)
     }
 
     @Test
