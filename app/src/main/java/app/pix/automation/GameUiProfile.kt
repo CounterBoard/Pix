@@ -87,6 +87,19 @@ object GameUiProfile {
         return ScreenRect(left, top, right - left + 1, bottom - top + 1)
     }
 
+    /**
+     * The coordinate HUD covers part of the lower-left canvas. Grid detection
+     * ignores it so its text edges cannot be mistaken for pixel boundaries.
+     */
+    fun coordinateHudRect(size: ScreenSize): ScreenRect {
+        require(size.width > 0 && size.height > 0)
+        val left = scaleX(HUD_LEFT, size).roundToInt().coerceIn(0, size.width - 1)
+        val top = scaleY(HUD_TOP, size).roundToInt().coerceIn(0, size.height - 1)
+        val right = scaleX(HUD_RIGHT, size).roundToInt().coerceIn(left, size.width - 1)
+        val bottom = scaleY(HUD_BOTTOM, size).roundToInt().coerceIn(top, size.height - 1)
+        return ScreenRect(left, top, right - left + 1, bottom - top + 1)
+    }
+
     fun colorButton(size: ScreenSize) = point(COLOR_BUTTON_X, COLOR_BUTTON_Y, size)
     fun placeButton(size: ScreenSize) = point(PLACE_BUTTON_X, PLACE_BUTTON_Y, size)
     fun paletteClose(size: ScreenSize) = point(PALETTE_CLOSE_X, PALETTE_CLOSE_Y, size)
