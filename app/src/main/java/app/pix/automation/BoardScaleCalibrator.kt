@@ -366,18 +366,47 @@ object BoardScaleCalibrator {
             outerRight > screenWidth || outerBottom > screenHeight
         ) return false
 
-        var sampled = 0
+        // Validate the four side bands and four corner blocks independently.
+        // An aggregate percentage could otherwise hide a completely missing
+        // corner/side behind the large amount of black pixels elsewhere.
+        val zones = arrayOf(
+            intArrayOf(outerLeft, outerTop, marker.left, marker.top),
+            intArrayOf(marker.left, outerTop, marker.rightExclusive, marker.top),
+            intArrayOf(marker.rightExclusive, outerTop, outerRight, marker.top),
+            intArrayOf(outerLeft, marker.top, marker.left, marker.bottomExclusive),
+            intArrayOf(marker.rightExclusive, marker.top, outerRight, marker.bottomExclusive),
+            intArrayOf(outerLeft, marker.bottomExclusive, marker.left, outerBottom),
+            intArrayOf(marker.left, marker.bottomExclusive, marker.rightExclusive, outerBottom),
+            intArrayOf(marker.rightExclusive, marker.bottomExclusive, outerRight, outerBottom)
+        )
+
+        for (zone in zones) {
+            if (!isMostlyBackground(
+                    screenWidth, pixels,
+                    zone[0], zone[1], zone[2], zone[3]
+                )
+            ) return false
+        }
+        return true
+    }
+
+    private fun isMostlyBackground(
+        screenWidth: Int,
+        pixels: IntArray,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int
+    ): Boolean {
+        val area = (right - left) * (bottom - top)
+        if (area <= 0) return false
         var background = 0
-        for (y in outerTop until outerBottom) {
+        for (y in top until bottom) {
             val rowOffset = y * screenWidth
-            for (x in outerLeft until outerRight) {
-                val insideMarker = x >= marker.left && x < marker.rightExclusive &&
-                    y >= marker.top && y < marker.bottomExclusive
-                if (insideMarker) continue
-                sampled++
+            for (x in left until right) {
                 if (isBackground(pixels[rowOffset + x])) background++
             }
         }
-        return sampled > 0 && background.toDouble() / sampled >= MIN_BACKGROUND_RING_RATIO
+        return background.toDouble() / area >= MIN_BACKGROUND_RING_RATIO
     }
 }
