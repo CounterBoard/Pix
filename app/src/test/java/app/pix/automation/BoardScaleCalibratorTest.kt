@@ -66,6 +66,48 @@ class BoardScaleCalibratorTest {
         )
     }
 
+
+    @Test
+    fun detectsMarkerWhenEachColorCellIsOnlyTwoScreenPixelsWide() {
+        val image = tinyMarkerImage(cellSize = 2)
+        val result = BoardScaleCalibrator.detect(
+            image.width, image.height, image.pixels,
+            BoardScaleCalibrator.Bounds(0, 0, image.width, image.height)
+        )
+
+        assertTrue("Expected tiny marker, got $result", result is BoardScaleCalibrator.Detection.Found)
+        val marker = (result as BoardScaleCalibrator.Detection.Found).marker
+        assertEquals(2.0, marker.cellWidth, 0.1)
+        assertEquals(2.0, marker.cellHeight, 0.1)
+    }
+
+    @Test
+    fun detectsMarkerWhenEachColorCellIsThreeScreenPixelsWide() {
+        val image = tinyMarkerImage(cellSize = 3)
+        val result = BoardScaleCalibrator.detect(
+            image.width, image.height, image.pixels,
+            BoardScaleCalibrator.Bounds(0, 0, image.width, image.height)
+        )
+
+        assertTrue("Expected small marker, got $result", result is BoardScaleCalibrator.Detection.Found)
+        val marker = (result as BoardScaleCalibrator.Detection.Found).marker
+        assertEquals(3.0, marker.cellWidth, 0.1)
+        assertEquals(3.0, marker.cellHeight, 0.1)
+    }
+
+    private fun tinyMarkerImage(cellSize: Int): SyntheticImage {
+        val width = 100
+        val height = 100
+        val pixels = IntArray(width * height) { 0xFF070710.toInt() }
+        val left = 40
+        val top = 40
+        fill(pixels, width, left, top, cellSize, cellSize, 0xFFEF4444.toInt())
+        fill(pixels, width, left + cellSize, top, cellSize, cellSize, 0xFF3B82F6.toInt())
+        fill(pixels, width, left, top + cellSize, cellSize, cellSize, 0xFFFACC15.toInt())
+        fill(pixels, width, left + cellSize, top + cellSize, cellSize, cellSize, 0xFF22C55E.toInt())
+        return SyntheticImage(width, height, pixels)
+    }
+
     private data class SyntheticImage(val width: Int, val height: Int, val pixels: IntArray)
 
     private fun markerImage(): SyntheticImage {
