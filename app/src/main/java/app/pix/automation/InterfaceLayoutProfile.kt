@@ -111,7 +111,7 @@ data class InterfaceLayoutProfile(
             .putRect(KEY_COLOR_BUTTON, safe.colorButton)
             .putRect(KEY_PLACE_BUTTON, safe.placeButton)
             .putRect(KEY_PLACE_RED_PROBE, safe.placeRedProbe)
-            .putRect(KEY_PALETTE_GRID, NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f))
+            .putRect(KEY_PALETTE_GRID, safe.paletteGrid)
             .putBoolean(KEY_BASE_DETECTED, true)
             .putBoolean(KEY_PALETTE_DETECTED, false)
             .putBoolean(KEY_PROFILE_READY, false)
