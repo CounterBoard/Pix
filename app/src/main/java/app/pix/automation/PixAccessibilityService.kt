@@ -1474,7 +1474,7 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
         interfaceScanInProgress = true
-        GameUiProfile.setManualProfile(null)
+        GameUiProfile.resetDetectedInterface()
         getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE).edit()
             .putBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
             .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
