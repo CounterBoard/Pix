@@ -24,6 +24,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import app.pix.automation.GameUiProfile
 import app.pix.automation.InterfaceLayoutProfile
 import app.pix.automation.PixAccessibilityService
 import app.pix.model.PixelArt
@@ -456,21 +457,32 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun hasBaseInterfaceDetected(): Boolean =
-        getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
-            .getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+    private fun currentInterfaceScreenSize(): GameUiProfile.ScreenSize =
+        GameUiProfile.ScreenSize(
+            resources.displayMetrics.widthPixels.coerceAtLeast(1),
+            resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        )
 
-    private fun isInterfaceProfileReady(): Boolean =
-        getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
-            .getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) &&
+    private fun hasBaseInterfaceDetected(): Boolean {
+        val preferences = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        val profile = InterfaceLayoutProfile.readBase(preferences) ?: return false
+        return preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false) &&
+            profile.isCompatibleWith(currentInterfaceScreenSize())
+    }
+
+    private fun isInterfaceProfileReady(): Boolean {
+        val preferences = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        val profile = InterfaceLayoutProfile.read(preferences) ?: return false
+        return preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) &&
             hasBaseInterfaceDetected() &&
-            getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
-                .getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+            preferences.getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false) &&
+            profile.isCompatibleWith(currentInterfaceScreenSize())
+    }
 
     private fun refreshInterfaceProfileStatus() {
         if (!::interfaceStatus.isInitialized) return
         val preferences = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
-        val base = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+        val base = hasBaseInterfaceDetected()
         val palette = preferences.getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
         val ready = isInterfaceProfileReady()
         interfaceStatus.text = when {

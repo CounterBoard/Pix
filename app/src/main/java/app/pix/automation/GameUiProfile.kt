@@ -488,9 +488,12 @@ object GameUiProfile {
         return ScreenRect(left, top, right - left + 1, bottom - top + 1)
     }
 
+    private fun manualProfileFor(size: ScreenSize): InterfaceLayoutProfile? =
+        manualProfile?.takeIf { it.isCompatibleWith(size) }
+
     fun currentLayout(size: ScreenSize): ScreenLayout {
         val base = observedLayout?.takeIf { it.size == size } ?: estimatedLayout(size)
-        val profile = manualProfile ?: return base
+        val profile = manualProfileFor(size) ?: return base
         val left = (profile.canvasLeft * size.width).roundToInt().coerceIn(0, size.width - 2)
         val top = (profile.canvasTop * size.height).roundToInt().coerceIn(0, size.height - 2)
         val bottom = (profile.canvasBottom * size.height).roundToInt()
@@ -572,7 +575,7 @@ object GameUiProfile {
         colorButton(size, currentLayout(size))
 
     internal fun colorButton(size: ScreenSize, layout: ScreenLayout): ScreenPoint {
-        val profile = manualProfile
+        val profile = manualProfileFor(size)
         if (profile != null) {
             val rect = profile.colorButton.toPixels(size)
             // The palette glyph is on the right side of the combined swatch/palette control.
@@ -585,7 +588,7 @@ object GameUiProfile {
         placeButton(size, currentLayout(size))
 
     internal fun placeButton(size: ScreenSize, layout: ScreenLayout): ScreenPoint {
-        val profile = manualProfile
+        val profile = manualProfileFor(size)
         if (profile != null) {
             val rect = profile.placeButton.toPixels(size)
             return ScreenPoint(rect.left + rect.width / 2f, rect.top + rect.height / 2f)
@@ -607,7 +610,7 @@ object GameUiProfile {
 
     fun swatch(hex: String, size: ScreenSize): ScreenPoint? {
         val position = PaletteGrid.position(hex) ?: return null
-        manualProfile?.let { profile ->
+        manualProfileFor(size)?.let { profile ->
             val rect = profile.paletteGrid.toPixels(size)
             val x = rect.left + rect.width * (position.column + 0.5f) / 4f
             val y = rect.top + rect.height * (position.row + 0.5f) / 4f
@@ -673,7 +676,7 @@ object GameUiProfile {
         detectPaletteForSetup(bitmap) != null
 
     internal fun detectPaletteForSetup(bitmap: Bitmap): PaletteGridLayout? {
-        val profile = manualProfile
+        val profile = manualProfileFor(ScreenSize(bitmap.width, bitmap.height))
         val grid = if (profile != null) {
             detectPaletteGrid(bitmap, profile)
         } else {
@@ -815,7 +818,7 @@ object GameUiProfile {
     fun colorButtonVisible(bitmap: Bitmap): Boolean {
         val layout = layoutFor(bitmap) ?: return false
         val width = bitmap.width
-        val profile = manualProfile
+        val profile = manualProfileFor(ScreenSize(bitmap.width, bitmap.height))
         val manualRect = profile?.colorButton?.toPixels(ScreenSize(bitmap.width, bitmap.height))
         val y = (manualRect?.top?.plus(2)
             ?: (layout.actionBarTopY +
@@ -846,7 +849,7 @@ object GameUiProfile {
     fun placeButtonVisible(bitmap: Bitmap): Boolean {
         val layout = layoutFor(bitmap) ?: return false
         val width = bitmap.width
-        val manualRect = manualProfile?.placeButton?.toPixels(
+        val manualRect = manualProfileFor(ScreenSize(bitmap.width, bitmap.height))?.placeButton?.toPixels(
             ScreenSize(bitmap.width, bitmap.height)
         )
         val top = manualRect?.top ?: layout.actionBarTopY
@@ -888,7 +891,7 @@ object GameUiProfile {
 
     fun placeButtonRedVisible(bitmap: Bitmap): Boolean {
         val layout = layoutFor(bitmap) ?: return false
-        val probe = manualProfile?.placeRedProbe?.toPixels(
+        val probe = manualProfileFor(ScreenSize(bitmap.width, bitmap.height))?.placeRedProbe?.toPixels(
             ScreenSize(bitmap.width, bitmap.height)
         )
         val y = (probe?.let { it.top + it.height / 2 }
@@ -938,7 +941,7 @@ object GameUiProfile {
         }
         // A saved, user-adjusted profile is a valid fallback for this screen.
         // Without it, automation still refuses to guess from estimated bounds.
-        return if (manualProfile != null) currentLayout(size) else null
+        return if (manualProfileFor(size) != null) currentLayout(size) else null
     }
 
     internal fun hasColorButtonBorderCoverage(whiteSamples: Int, sampleCount: Int): Boolean =
