@@ -219,19 +219,6 @@ data class NormalizedRect(
         ((bottom - top) * size.height).toInt().coerceAtLeast(1)
     )
 
-    fun transformed(dx: Float, dy: Float, scale: Float): NormalizedRect {
-        val centerX = (left + right) / 2f + dx
-        val centerY = (top + bottom) / 2f + dy
-        val halfWidth = width * scale / 2f
-        val halfHeight = height * scale / 2f
-        return NormalizedRect(
-            centerX - halfWidth,
-            centerY - halfHeight,
-            centerX + halfWidth,
-            centerY + halfHeight
-        ).clamped()
-    }
-
     fun clamped(): NormalizedRect {
         // Clamp the rectangle as a unit so the minimum dimensions remain
         // possible even when a drag moves a handle beyond the screen edge.
@@ -265,24 +252,6 @@ data class NormalizedRect(
             centerY + safeHeight / 2f
         )
     }
-
-    fun relativeTo(parent: NormalizedRect): NormalizedRect {
-        val width = parent.width.coerceAtLeast(MIN_RECT_SIZE)
-        val height = parent.height.coerceAtLeast(MIN_RECT_SIZE)
-        return NormalizedRect(
-            (left - parent.left) / width,
-            (top - parent.top) / height,
-            (right - parent.left) / width,
-            (bottom - parent.top) / height
-        )
-    }
-
-    fun toAbsolute(parent: NormalizedRect): NormalizedRect = NormalizedRect(
-        parent.left + left * parent.width,
-        parent.top + top * parent.height,
-        parent.left + right * parent.width,
-        parent.top + bottom * parent.height
-    )
 
     fun isValid(): Boolean = left.isFinite() && top.isFinite() &&
         right.isFinite() && bottom.isFinite() &&

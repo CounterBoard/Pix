@@ -1722,7 +1722,7 @@ class PixAccessibilityService : AccessibilityService() {
                 completed.savePalette(preferences)
                 GameUiProfile.setDetectedProfile(completed)
                 finishInterfaceScan(
-                    "Все 16 цветов найдены. Профиль интерфейса сохранён: теперь доступен показ шаблона и ручная настройка.",
+                    "Все 16 цветов найдены. Профиль интерфейса сохранён: теперь доступен показ шаблона.",
                     true,
                     "palette"
                 )
