@@ -497,6 +497,7 @@ class TemplateOverlayService : Service() {
         actions.addView(control("Готово", "Сохранить настройки и закрыть редактор").apply {
             setOnClickListener { stopSelf() }
         }, LinearLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, dp(36)))
+        rows.addView(actions)
 
         saveBaseButton = control(
             "Сохранить основную разметку",
