@@ -449,9 +449,9 @@ class TemplateOverlayService : Service() {
                     }
                     return row
                 }
-                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View =
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
                     styledRow(position, convertView)
-                override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View =
+                override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
                     styledRow(position, convertView)
             }
             setBackground(panelBackground())
