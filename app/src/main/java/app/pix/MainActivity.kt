@@ -42,6 +42,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var preview: ImageView
     private lateinit var prepareButton: Button
     private lateinit var overlayButton: Button
+    private lateinit var interfaceSetupButton: Button
+    private lateinit var manualLayoutButton: Button
+    private lateinit var interfaceStatus: TextView
 
     private val imagePicker =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -58,6 +61,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshAccessibilityStatus()
+        refreshInterfaceProfileStatus()
     }
 
     override fun onPause() {
@@ -175,6 +179,37 @@ class MainActivity : ComponentActivity() {
         root.addView(sectionTitle("3. Плавающий шаблон"), marginParams(top = 20))
         root.addView(TextView(this).apply {
             text = "Откройте Telegram и Pixel Battle. Нажатие на кнопку ▾ сворачивает или разворачивает шаблон; перетаскивание этой же кнопки перемещает шаблон и панель Pix в обоих состояниях. Изменяйте масштаб кнопками − и +. Для автосовмещения нажмите ⌖: нарисуйте на поле букву Г из 5 клеток вверх и 5 вправо одним цветом (общая угловая клетка считается один раз; остальные клетки квадрата 5×5 оставьте пустыми). После совмещения шаблон зафиксируется сам. Панель Pix располагается над шаблоном."
+            textSize = 13f
+            setTextColor(0xFF9CA3AF.toInt())
+        }, marginParams(top = 6, bottom = 8))
+
+        root.addView(sectionTitle("3. Интерфейс Pixel Battle"), marginParams(top = 20))
+        root.addView(TextView(this).apply {
+            text = "Перед первым показом шаблона откройте мастер настройки. Поверх игры появится небольшая панель: сначала проверьте основной экран Pixel Battle, затем откройте палитру и проверьте все 16 цветов. Только после обоих этапов Pix разрешит показать шаблон."
+            textSize = 13f
+            setTextColor(0xFF9CA3AF.toInt())
+        }, marginParams(top = 6, bottom = 8))
+
+        interfaceSetupButton = actionButton("Определить интерфейс Pixel Battle") {
+            startInterfaceSetup()
+        }
+        root.addView(interfaceSetupButton)
+
+        interfaceStatus = TextView(this).apply {
+            text = "Интерфейс ещё не проверен. Для допуска шаблона нужно распознать экран и открытую палитру."
+            textSize = 13f
+            setTextColor(0xFFFACC15.toInt())
+        }
+        root.addView(interfaceStatus, marginParams(top = 8))
+
+        manualLayoutButton = actionButton("Ручная настройка интерфейса") {
+            startManualLayoutEditor()
+        }.apply { isEnabled = false }
+        root.addView(manualLayoutButton, marginParams(top = 8))
+
+        root.addView(sectionTitle("4. Плавающий шаблон"), marginParams(top = 20))
+        root.addView(TextView(this).apply {
+            text = "После определения интерфейса покажите шаблон поверх Pixel Battle. Нажатие на кнопку ▾ сворачивает или разворачивает шаблон; перетаскивание этой же кнопки перемещает шаблон и панель Pix в обоих состояниях. Изменяйте масштаб кнопками − и +. Для автосовмещения нажмите ⌖: нарисуйте на поле букву Г из 5 клеток вверх и 5 вправо одним цветом (общая угловая клетка считается один раз; остальные клетки квадрата 5×5 оставьте пустыми). После совмещения шаблон зафиксируется сам."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 6, bottom = 8))
@@ -335,7 +370,7 @@ class MainActivity : ComponentActivity() {
             dimensionsLabel.text =
                 "Восстановлен шаблон: ${restoredArt.gridWidth} × ${restoredArt.gridHeight} клеток • " +
                     "${templateBitmap.width} × ${templateBitmap.height} px"
-            overlayButton.isEnabled = true
+            overlayButton.isEnabled = isInterfaceProfileReady()
         } else {
             pixelArt = null
             savedTemplate = null
@@ -382,14 +417,94 @@ class MainActivity : ComponentActivity() {
             preview.setImageBitmap(prepared.bitmap)
             dimensionsLabel.text =
                 "Пиксельная сетка: ${prepared.gridWidth} × ${prepared.gridHeight} • итоговый размер: ${prepared.bitmap.width} × ${prepared.bitmap.height} px • маршрут: цветовые области от нижнего левого угла"
-            overlayButton.isEnabled = true
+            overlayButton.isEnabled = isInterfaceProfileReady()
             Toast.makeText(this, "Пиксельный шаблон подготовлен", Toast.LENGTH_SHORT).show()
         } catch (error: Exception) {
             Toast.makeText(this, error.message ?: "Ошибка подготовки шаблона", Toast.LENGTH_LONG).show()
         }
     }
 
+    private fun startInterfaceSetup() {
+        if (!Settings.canDrawOverlays(this)) {
+            requestOverlayPermission()
+            return
+        }
+        val serviceState = getSharedPreferences(
+            PixAccessibilityService.SERVICE_STATE_PREFS, MODE_PRIVATE
+        )
+        val connected = serviceState.getBoolean(PixAccessibilityService.SERVICE_CONNECTED, false)
+        val sameProcess = serviceState.getInt(
+            PixAccessibilityService.SERVICE_PROCESS_ID, -1
+        ) == android.os.Process.myPid()
+        if (!connected || !sameProcess) {
+            Toast.makeText(
+                this,
+                "Сначала включите службу Pix в специальных возможностях Android.",
+                Toast.LENGTH_LONG
+            ).show()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        startForegroundService(
+            Intent(this, TemplateOverlayService::class.java)
+                .putExtra(TemplateOverlayService.EXTRA_SETUP_MODE, true)
+        )
+    }
+
+    private fun startManualLayoutEditor() {
+        if (!isInterfaceProfileReady()) {
+            Toast.makeText(this, "Сначала завершите автоматическое определение экрана и палитры.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            requestOverlayPermission()
+            return
+        }
+        startForegroundService(
+            Intent(this, TemplateOverlayService::class.java)
+                .putExtra(TemplateOverlayService.EXTRA_EDITOR_MODE, true)
+        )
+    }
+
+    private fun isInterfaceProfileReady(): Boolean =
+        getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) &&
+            getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false) &&
+            getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+                .getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+
+    private fun refreshInterfaceProfileStatus() {
+        if (!::interfaceStatus.isInitialized) return
+        val preferences = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        val base = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+        val palette = preferences.getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+        val ready = isInterfaceProfileReady()
+        interfaceStatus.text = when {
+            ready -> "Интерфейс определён: экран, безопасная область и сетка палитры 4×4 сохранены."
+            base -> "Основной экран найден. Откройте палитру Pixel Battle и проверьте сетку 4×4."
+            else -> "Интерфейс ещё не проверен. Сначала будет проверен экран, затем открытая палитра."
+        }
+        interfaceStatus.setTextColor(if (ready) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
+        if (::manualLayoutButton.isInitialized) manualLayoutButton.isEnabled = ready
+        if (::overlayButton.isInitialized) {
+            overlayButton.isEnabled = ready && savedTemplate != null && pixelArt != null
+        }
+        if (::interfaceSetupButton.isInitialized) {
+            interfaceSetupButton.text = if (ready) "Повторно определить интерфейс Pixel Battle"
+                else "Определить интерфейс Pixel Battle"
+        }
+    }
+
     private fun showOverlay() {
+        if (!isInterfaceProfileReady()) {
+            Toast.makeText(
+                this,
+                "Сначала определите основной экран Pixel Battle и откройте палитру для проверки 16 цветов.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
         val file = savedTemplate ?: run {
             Toast.makeText(this, "Сначала подготовьте шаблон", Toast.LENGTH_SHORT).show()
             return
