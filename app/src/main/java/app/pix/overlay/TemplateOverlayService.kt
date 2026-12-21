@@ -492,7 +492,7 @@ class TemplateOverlayService : Service() {
 
         saveBaseButton = control(
             "Сохранить основную разметку",
-            "Подтвердить вручную расставленные границы и кнопки, чтобы перейти к проверке палитры"
+            "Подтвердить вручную расставленные границы и элементы основного интерфейса"
         ).apply {
             visibility = if (editorNeedsBaseSave) View.VISIBLE else View.GONE
             setOnClickListener {
