@@ -293,8 +293,8 @@ class PixAccessibilityService : AccessibilityService() {
                         firstScreen.recycle()
                         failAutomaticAlignment(
                             "Маркер найден, но его точность недостаточна: " +
-                                "X \${(marker.horizontalConfidence * 100).roundToInt()}%, " +
-                                "Y \${(marker.verticalConfidence * 100).roundToInt()}%. " +
+                                "X ${(marker.horizontalConfidence * 100).roundToInt()}%, " +
+                                "Y ${(marker.verticalConfidence * 100).roundToInt()}%. " +
                                 "Проверьте все 9 клеток узора и повторите."
                         )
                         return@captureWithGuideHidden
@@ -479,8 +479,8 @@ class PixAccessibilityService : AccessibilityService() {
             append("Размер клетки ")
             append(String.format(java.util.Locale.US, "%.2f × %.2f px", alignment.cellWidth, alignment.cellHeight))
             append(". Точность маркера X/Y ")
-            append("\${(alignment.horizontalConfidence * 100).roundToInt()}% / ")
-            append("\${(alignment.verticalConfidence * 100).roundToInt()}%.")
+            append("${(alignment.horizontalConfidence * 100).roundToInt()}% / ")
+            append("${(alignment.verticalConfidence * 100).roundToInt()}%.")
             val gridAxes = mutableListOf<String>()
             if (alignment.horizontalConfidence > MIN_ALIGNMENT_CONFIDENCE) gridAxes += "X"
             if (alignment.verticalConfidence > MIN_ALIGNMENT_CONFIDENCE) gridAxes += "Y"
