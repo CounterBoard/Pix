@@ -522,7 +522,7 @@ class PixAccessibilityService : AccessibilityService() {
         guideHeight = height
         sendAlignmentToOverlay(left, top, width, height)
         publishAutomationStatus(
-            "Предварительное совмещение применено. Проверяю шаблон по второму снимку " +
+            "Предварительное совмещение применено. Проверяю шаблон отдельным контрольным снимком " +
                 "с видимым наложением; без подтверждения обеих осей результат не приму."
         )
 
