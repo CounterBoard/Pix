@@ -951,36 +951,81 @@ class PixAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun closePaletteIfNeededThenPlace(size: GameUiProfile.ScreenSize) {
+    private fun closePaletteIfNeededThenPlace(
+        size: GameUiProfile.ScreenSize,
+        retryAttempt: Int = 0
+    ) {
         if (!running || paused) return
         captureWithGuideHidden { screen ->
+            if (!running || paused) {
+                screen.recycle()
+                return@captureWithGuideHidden
+            }
             val paletteStillOpen = GameUiProfile.paletteOpen(screen)
             val placeVisible = GameUiProfile.placeButtonVisible(screen)
             screen.recycle()
 
-            if (paletteStillOpen) {
-                tap(GameUiProfile.paletteClose(size)) {
-                    handler.postDelayed({
-                        verifyPlaceAndTap(size)
-                    }, UI_SETTLE_MS)
+            when {
+                paletteStillOpen -> {
+                    tap(GameUiProfile.paletteClose(size)) {
+                        handler.postDelayed({
+                            verifyPlaceAndTap(size, retryAttempt = 0)
+                        }, UI_SETTLE_MS)
+                    }
                 }
-            } else if (placeVisible) {
-                tapPlace(size)
-            } else {
-                pauseDrawing("Не удалось подтвердить закрытие палитры и наличие кнопки «ПОСТАВИТЬ».")
+                placeVisible -> tapPlace(size)
+                retryAttempt < MAX_PLACE_BUTTON_VISIBILITY_RETRIES -> {
+                    publishAutomationStatus(
+                        "Палитра закрыта, ожидаю появления кнопки «ПОСТАВИТЬ» " +
+                            "(${retryAttempt + 1}/$MAX_PLACE_BUTTON_VISIBILITY_RETRIES)…"
+                    )
+                    handler.postDelayed({
+                        closePaletteIfNeededThenPlace(size, retryAttempt + 1)
+                    }, PLACE_BUTTON_VISIBILITY_RETRY_DELAY_MS)
+                }
+                else -> pauseDrawing(
+                    "Не удалось подтвердить закрытие палитры и наличие кнопки «ПОСТАВИТЬ». " +
+                        "Проверка повторена $MAX_PLACE_BUTTON_VISIBILITY_RETRIES раза."
+                )
             }
         }
     }
 
-    private fun verifyPlaceAndTap(size: GameUiProfile.ScreenSize) {
+    private fun verifyPlaceAndTap(
+        size: GameUiProfile.ScreenSize,
+        retryAttempt: Int = 0
+    ) {
+        if (!running || paused) return
         captureWithGuideHidden { screen ->
+            if (!running || paused) {
+                screen.recycle()
+                return@captureWithGuideHidden
+            }
             val paletteStillOpen = GameUiProfile.paletteOpen(screen)
             val placeVisible = GameUiProfile.placeButtonVisible(screen)
             screen.recycle()
-            if (paletteStillOpen || !placeVisible) {
-                pauseDrawing("Кнопка «ПОСТАВИТЬ» не распознана после закрытия палитры.")
-            } else {
-                tapPlace(size)
+            when {
+                paletteStillOpen -> {
+                    if (retryAttempt >= MAX_PLACE_BUTTON_VISIBILITY_RETRIES) {
+                        pauseDrawing("Палитра остаётся открытой после нажатия кнопки закрытия.")
+                    } else {
+                        closePaletteIfNeededThenPlace(size, retryAttempt + 1)
+                    }
+                }
+                placeVisible -> tapPlace(size)
+                retryAttempt < MAX_PLACE_BUTTON_VISIBILITY_RETRIES -> {
+                    publishAutomationStatus(
+                        "Проверяю появление кнопки «ПОСТАВИТЬ» после закрытия палитры " +
+                            "(${retryAttempt + 1}/$MAX_PLACE_BUTTON_VISIBILITY_RETRIES)…"
+                    )
+                    handler.postDelayed({
+                        verifyPlaceAndTap(size, retryAttempt + 1)
+                    }, PLACE_BUTTON_VISIBILITY_RETRY_DELAY_MS)
+                }
+                else -> pauseDrawing(
+                    "Кнопка «ПОСТАВИТЬ» не распознана после закрытия палитры. " +
+                        "Повторная проверка не помогла."
+                )
             }
         }
     }
@@ -1877,6 +1922,8 @@ class PixAccessibilityService : AccessibilityService() {
         private const val UI_SETTLE_MS = 180L
         private const val TAP_DURATION_MS = 65L
         private const val PLACE_BUTTON_VERIFY_DELAY_MS = 180L
+        private const val PLACE_BUTTON_VISIBILITY_RETRY_DELAY_MS = 300L
+        private const val MAX_PLACE_BUTTON_VISIBILITY_RETRIES = 2
         private const val MIN_SCREENSHOT_INTERVAL_MS = 1_050L
         private const val SCREENSHOT_IN_FLIGHT_RECHECK_MS = 100L
         private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
