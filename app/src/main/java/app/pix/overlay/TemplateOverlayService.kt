@@ -71,7 +71,14 @@ class TemplateOverlayService : Service() {
     private var editorTargetSpinner: Spinner? = null
     private var editorTarget = InterfaceLayoutProfile.Target.TOP_BOUNDARY
     private var editorCollapseButton: TextView? = null
+    private var editorHeaderTitle: TextView? = null
+    private var editorCloseButton: TextView? = null
     private var editorRows: LinearLayout? = null
+    private var editorOverlayParams: WindowManager.LayoutParams? = null
+    private var editorScreenSize: GameUiProfile.ScreenSize? = null
+    private var editorResetProfile: InterfaceLayoutProfile? = null
+    private var editorCommittedProfile: InterfaceLayoutProfile? = null
+    private val editorUndoStack = java.util.ArrayDeque<InterfaceLayoutProfile>()
     private var setupRows: LinearLayout? = null
 
     private val guideVisibilityReceiver = object : BroadcastReceiver() {
@@ -337,13 +344,15 @@ class TemplateOverlayService : Service() {
             resources.displayMetrics.widthPixels.coerceAtLeast(1),
             resources.displayMetrics.heightPixels.coerceAtLeast(1)
         )
+        editorScreenSize = currentSize
         val storedProfile = InterfaceLayoutProfile.readBase(preferences)
         val savedProfile = storedProfile?.takeIf { it.isCompatibleWith(currentSize) }
         val profile = savedProfile ?: InterfaceLayoutProfile.manualDefaults(currentSize)
         editorNeedsBaseSave = savedProfile == null
+        editorResetProfile = profile
+        editorCommittedProfile = profile
+        editorUndoStack.clear()
         if (storedProfile != null && savedProfile == null) {
-            // Do not let stale verification flags unlock the palette/template
-            // on a display whose shape no longer matches the stored geometry.
             preferences.edit()
                 .putBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
                 .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
@@ -352,22 +361,38 @@ class TemplateOverlayService : Service() {
         }
         editorProfile = profile
 
+        val frame = editorFrameRect(profile, editorTarget, currentSize)
         val overlay = InterfaceEditorView(this, profile, editorTarget) { updated, selected, persist ->
             editorProfile = updated
             editorTarget = selected
-            if (persist) updated.save(preferences)
+            if (persist) {
+                val committed = editorCommittedProfile
+                if (committed != null && committed != updated) {
+                    if (editorUndoStack.size >= MAX_EDITOR_UNDO) editorUndoStack.removeFirst()
+                    editorUndoStack.addLast(committed)
+                }
+                editorCommittedProfile = updated
+                updated.save(preferences)
+                GameUiProfile.setManualProfile(updated)
+            }
             editorView?.setProfile(updated, selected)
+            updateEditorSelectionWindow()
+        }.apply {
+            setFrame(frame.left, frame.top, currentSize)
         }
         val overlayParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            frame.width,
+            frame.height,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            x = frame.left
+            y = frame.top
         }
+        editorOverlayParams = overlayParams
 
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -387,20 +412,22 @@ class TemplateOverlayService : Service() {
             )
         }
         header.addView(editorCollapseButton, compactButtonParams())
-        header.addView(TextView(this).apply {
+        editorHeaderTitle = TextView(this).apply {
             text = "Ручная настройка"
             textSize = 14f
             setTextColor(Color.WHITE)
             setPadding(dp(6), 0, dp(6), 0)
-        }, LinearLayout.LayoutParams(0, WindowManager.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(control("×", "Сохранить настройки и закрыть редактор").apply {
+        }
+        header.addView(editorHeaderTitle, LinearLayout.LayoutParams(
+            0, WindowManager.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        editorCloseButton = control("×", "Сохранить настройки и закрыть редактор").apply {
             setOnClickListener { stopSelf() }
-        }, compactButtonParams())
+        }
+        header.addView(editorCloseButton, compactButtonParams())
         panel.addView(header)
 
-        val rows = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         editorRows = rows
         val spinner = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -418,6 +445,7 @@ class TemplateOverlayService : Service() {
                 ) {
                     editorTarget = InterfaceLayoutProfile.Target.entries[position]
                     editorView?.setProfile(editorProfile ?: return, editorTarget)
+                    updateEditorSelectionWindow()
                 }
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
             }
@@ -427,17 +455,19 @@ class TemplateOverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT, dp(42)
         ).apply { topMargin = dp(5) })
 
-        val moveRow = LinearLayout(this).apply {
+        val editActions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        moveRow.addView(editorAction("←") { adjustEditor(-NUDGE_STEP_X, 0f, 1f) }, compactButtonParams())
-        moveRow.addView(editorAction("↑") { adjustEditor(0f, -NUDGE_STEP_Y, 1f) }, compactButtonParams())
-        moveRow.addView(editorAction("↓") { adjustEditor(0f, NUDGE_STEP_Y, 1f) }, compactButtonParams())
-        moveRow.addView(editorAction("→") { adjustEditor(NUDGE_STEP_X, 0f, 1f) }, compactButtonParams())
-        moveRow.addView(editorAction("−") { adjustEditor(0f, 0f, EDITOR_SCALE_DOWN) }, compactButtonParams())
-        moveRow.addView(editorAction("+") { adjustEditor(0f, 0f, EDITOR_SCALE_UP) }, compactButtonParams())
-        rows.addView(moveRow)
+        editActions.addView(control("Отменить", "Отменить последнее ручное изменение").apply {
+            textSize = 11f
+            setOnClickListener { undoEditorChange() }
+        }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(4) })
+        editActions.addView(control("Сбросить элемент", "Вернуть выбранный элемент к исходной разметке").apply {
+            textSize = 11f
+            setOnClickListener { resetEditorTarget() }
+        }, LinearLayout.LayoutParams(0, dp(36), 1f))
+        rows.addView(editActions)
 
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -468,6 +498,7 @@ class TemplateOverlayService : Service() {
                 val current = editorProfile ?: return@setOnClickListener
                 current.saveBaseOnly(preferences)
                 GameUiProfile.setManualProfile(current)
+                editorCommittedProfile = current
                 editorNeedsBaseSave = false
                 visibility = View.GONE
                 paletteScanButton?.isEnabled = true
@@ -482,7 +513,10 @@ class TemplateOverlayService : Service() {
 
         val baseReady = savedProfile != null &&
             preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
-        paletteScanButton = control("Проверить открытую палитру", "Повторно распознать 16 прямоугольников палитры").apply {
+        paletteScanButton = control(
+            "Проверить открытую палитру",
+            "Повторно распознать 16 прямоугольников палитры"
+        ).apply {
             isEnabled = baseReady
             alpha = if (baseReady) 1f else 0.42f
             setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_PALETTE) }
@@ -494,13 +528,13 @@ class TemplateOverlayService : Service() {
         setupStatus = TextView(this).apply {
             text = when {
                 preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) ->
-                    "Экран и палитра проверены. Вы можете перемещать и масштабировать выбранные контуры."
+                    "Экран и палитра проверены. Выберите элемент и перемещайте его за контур; размер меняется за угловой маркер."
                 editorNeedsBaseSave && storedProfile != null ->
-                    "Сохранённая разметка относится к экрану с другим соотношением сторон. Проверьте текущие контуры, расставьте элементы и сохраните новую разметку."
+                    "Сохранённая разметка относится к экрану с другой формой. Проверьте текущие контуры и сохраните новую разметку."
                 editorNeedsBaseSave ->
-                    "Автоопределение не обязательно: вручную расставьте три границы поля, кнопки «Цвет» и «Поставить», затем сохраните основную разметку."
+                    "Автоопределение не обязательно: вручную настройте границы поля, кнопки и палитру, затем сохраните основную разметку."
                 else ->
-                    "Основной экран найден. При необходимости поправьте границы, кнопки и общую сетку 4×4. Затем откройте палитру и нажмите «Проверить открытую палитру»."
+                    "Выберите элемент в списке. На экране отображается только его контур; остальные касания доступны приложению под редактором."
             }
             textSize = 11f
             setTextColor(0xFFCBD5E1.toInt())
@@ -508,7 +542,7 @@ class TemplateOverlayService : Service() {
         }
         rows.addView(setupStatus)
         rows.addView(TextView(this).apply {
-            text = "Выберите элемент и перетащите его контур на экране. Потяните за нижний правый маркер, чтобы изменить размер. Кнопки со стрелками и −/+ дают точную подстройку."
+            text = "Перетаскивайте контур выбранного элемента. Для изменения размера потяните за угловой маркер. Вне контура и панели касания проходят в приложение под ними."
             textSize = 11f
             setTextColor(0xFFCBD5E1.toInt())
             setPadding(dp(4), dp(4), dp(4), 0)
@@ -529,11 +563,11 @@ class TemplateOverlayService : Service() {
         }
 
         try {
-            windowManager?.addView(overlay, overlayParams)
-            windowManager?.addView(panel, panelParams)
             editorView = overlay
             controlBar = panel
             controlParams = panelParams
+            windowManager?.addView(overlay, overlayParams)
+            windowManager?.addView(panel, panelParams)
             controlsRow = rows
         } catch (error: Exception) {
             runCatching { windowManager?.removeView(overlay) }
@@ -543,8 +577,78 @@ class TemplateOverlayService : Service() {
         }
     }
 
+    private fun editorFrameRect(
+        profile: InterfaceLayoutProfile,
+        target: InterfaceLayoutProfile.Target,
+        size: GameUiProfile.ScreenSize
+    ): GameUiProfile.ScreenRect {
+        val selected = profile.rect(target, size)
+        val padding = dp(28)
+        val left = (selected.left - padding).coerceAtLeast(0)
+        val top = (selected.top - padding).coerceAtLeast(0)
+        val right = (selected.rightExclusive + padding).coerceAtMost(size.width)
+        val bottom = (selected.bottomExclusive + padding).coerceAtMost(size.height)
+        return GameUiProfile.ScreenRect(
+            left, top,
+            (right - left).coerceAtLeast(1),
+            (bottom - top).coerceAtLeast(1)
+        )
+    }
+
+    private fun updateEditorSelectionWindow() {
+        val profile = editorProfile ?: return
+        val size = editorScreenSize ?: return
+        val params = editorOverlayParams ?: return
+        val frame = editorFrameRect(profile, editorTarget, size)
+        params.width = frame.width
+        params.height = frame.height
+        params.x = frame.left
+        params.y = frame.top
+        editorView?.setFrame(frame.left, frame.top, size)
+        editorView?.let { view -> runCatching { windowManager?.updateViewLayout(view, params) } }
+    }
+
+    private fun commitEditorProfile(updated: InterfaceLayoutProfile) {
+        val previous = editorCommittedProfile
+        if (previous != null && previous != updated) {
+            if (editorUndoStack.size >= MAX_EDITOR_UNDO) editorUndoStack.removeFirst()
+            editorUndoStack.addLast(previous)
+        }
+        editorProfile = updated
+        editorCommittedProfile = updated
+        updated.save(getSharedPreferences(PREFS_NAME, MODE_PRIVATE))
+        GameUiProfile.setManualProfile(updated)
+        editorView?.setProfile(updated, editorTarget)
+        updateEditorSelectionWindow()
+    }
+
+    private fun undoEditorChange() {
+        val previous = editorUndoStack.pollLast()
+        if (previous == null) {
+            Toast.makeText(this, "Изменений для отмены нет.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        editorProfile = previous
+        editorCommittedProfile = previous
+        previous.save(getSharedPreferences(PREFS_NAME, MODE_PRIVATE))
+        GameUiProfile.setManualProfile(previous)
+        editorView?.setProfile(previous, editorTarget)
+        updateEditorSelectionWindow()
+    }
+
+    private fun resetEditorTarget() {
+        val current = editorProfile ?: return
+        val baseline = editorResetProfile ?: return
+        val updated = current.resetTarget(editorTarget, baseline)
+        if (updated == current) {
+            Toast.makeText(this, "Выбранный элемент уже соответствует исходной разметке.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        commitEditorProfile(updated)
+    }
+
     private fun panelBackground() = GradientDrawable().apply {
-        setColor(0xF20E1022.toInt())
+        setColor(0xB80E1022.toInt())
         setStroke(dp(1), 0xFF9CA3AF.toInt())
         cornerRadius = dp(11).toFloat()
     }
@@ -575,34 +679,39 @@ class TemplateOverlayService : Service() {
             if (success && editorMode) {
                 InterfaceLayoutProfile.readBase(preferences)?.let { refreshed ->
                     editorProfile = refreshed
+                    editorCommittedProfile = refreshed
+                    editorResetProfile = refreshed
+                    editorUndoStack.clear()
                     editorView?.setProfile(refreshed, editorTarget)
+                    updateEditorSelectionWindow()
                 }
             }
         }
         if (stage == "palette" && success) {
             InterfaceLayoutProfile.read(preferences)?.let { refreshed ->
                 editorProfile = refreshed
+                editorCommittedProfile = refreshed
+                editorResetProfile = refreshed
+                editorUndoStack.clear()
                 editorView?.setProfile(refreshed, editorTarget)
+                updateEditorSelectionWindow()
             }
             setupStatus?.text = "$message Вернитесь в приложение Pix: теперь доступна кнопка «Показать шаблон»."
         }
-    }
-
-    private fun editorAction(text: String, action: () -> Unit) =
-        control(text, "Подстроить выбранный элемент: $text").apply { setOnClickListener { action() } }
-
-    private fun adjustEditor(dx: Float, dy: Float, scale: Float) {
-        val updated = editorProfile?.adjusted(editorTarget, dx, dy, scale)?.validated() ?: return
-        editorProfile = updated
-        updated.save(getSharedPreferences(PREFS_NAME, MODE_PRIVATE))
-        editorView?.setProfile(updated, editorTarget)
     }
 
     private fun toggleEditorPanel() {
         val rows = editorRows ?: return
         val collapsedNow = rows.visibility == View.VISIBLE
         rows.visibility = if (collapsedNow) View.GONE else View.VISIBLE
+        editorHeaderTitle?.visibility = if (collapsedNow) View.GONE else View.VISIBLE
+        editorCloseButton?.visibility = if (collapsedNow) View.GONE else View.VISIBLE
         editorCollapseButton?.text = if (collapsedNow) "▸" else "▾"
+        controlParams?.width = if (collapsedNow) {
+            dp(48)
+        } else {
+            (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(280))
+        }
         controlBar?.post {
             controlParams?.let { windowManager?.updateViewLayout(controlBar, it) }
         }
@@ -1022,9 +1131,16 @@ class TemplateOverlayService : Service() {
         setupStatus = null
         paletteScanButton = null
         editorView = null
+        editorOverlayParams = null
+        editorScreenSize = null
+        editorResetProfile = null
+        editorCommittedProfile = null
+        editorUndoStack.clear()
         editorProfile = null
         editorTargetSpinner = null
         editorCollapseButton = null
+        editorHeaderTitle = null
+        editorCloseButton = null
         editorRows = null
         setupRows = null
         setupMode = false
@@ -1112,17 +1228,14 @@ class TemplateOverlayService : Service() {
 
         private const val CHANNEL_ID = "pix_template_overlay"
         private const val NOTIFICATION_ID = 1601
+        private const val MAX_EDITOR_UNDO = 50
         private const val SCALE_STEP_UP = 1.08f
         private const val SCALE_STEP_DOWN = 0.92f
-        private const val NUDGE_STEP_X = 0.006f
-        private const val NUDGE_STEP_Y = 0.004f
-        private const val EDITOR_SCALE_UP = 1.06f
-        private const val EDITOR_SCALE_DOWN = 0.94f
     }
 
     /**
-     * Full-screen transparent editing surface. The selected interface element
-     * can be dragged; dragging its lower-right handle changes its size.
+     * A compact editing window around the selected target. It does not cover
+     * the whole display, so unrelated taps continue to reach the app below.
      */
     private inner class InterfaceEditorView(
         context: android.content.Context,
@@ -1136,43 +1249,19 @@ class TemplateOverlayService : Service() {
     ) : View(context) {
         private var profile = initialProfile
         private var selectedTarget = initialTarget
-        private var downX = 0f
-        private var downY = 0f
-        private var lastX = 0f
-        private var lastY = 0f
+        private var screenSize = GameUiProfile.ScreenSize(1, 1)
+        private var frameLeft = 0
+        private var frameTop = 0
+        private var lastRawX = 0f
+        private var lastRawY = 0f
         private var resizing = false
         private var activeGesture = false
 
-        private val topBottomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xAA22D3EE.toInt()
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x6638BDF8
             style = Paint.Style.FILL
         }
-        private val leftBoundaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xAA38BDF8.toInt()
-            style = Paint.Style.FILL
-        }
-        private val colorButtonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xAA22C55E.toInt()
-            style = Paint.Style.FILL
-        }
-        private val placeButtonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xAAEF4444.toInt()
-            style = Paint.Style.FILL
-        }
-        private val redProbePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xCCF97316.toInt()
-            style = Paint.Style.FILL
-        }
-        private val paletteSwatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            alpha = 0xA8
-        }
-        private val paletteGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = dp(2).toFloat()
-        }
-        private val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.YELLOW
             style = Paint.Style.STROKE
             strokeWidth = dp(3).toFloat()
@@ -1186,15 +1275,23 @@ class TemplateOverlayService : Service() {
             textSize = dp(12).toFloat()
             setShadowLayer(dp(2).toFloat(), 0f, 0f, Color.BLACK)
         }
+        private val paletteSwatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            alpha = 0xA8
+        }
         private val gridLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xD0FFFFFF.toInt()
             strokeWidth = dp(1).toFloat()
         }
 
-        fun setProfile(
-            updated: InterfaceLayoutProfile,
-            target: InterfaceLayoutProfile.Target
-        ) {
+        fun setFrame(left: Int, top: Int, size: GameUiProfile.ScreenSize) {
+            frameLeft = left
+            frameTop = top
+            screenSize = size
+            invalidate()
+        }
+
+        fun setProfile(updated: InterfaceLayoutProfile, target: InterfaceLayoutProfile.Target) {
             profile = updated
             selectedTarget = target
             invalidate()
@@ -1202,129 +1299,101 @@ class TemplateOverlayService : Service() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val size = GameUiProfile.ScreenSize(width, height)
-            val top = profile.rect(InterfaceLayoutProfile.Target.TOP_BOUNDARY, size)
-            val bottom = profile.rect(InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY, size)
-            val left = profile.rect(InterfaceLayoutProfile.Target.LEFT_BOUNDARY, size)
-            val color = profile.rect(InterfaceLayoutProfile.Target.COLOR_BUTTON, size)
-            val place = profile.rect(InterfaceLayoutProfile.Target.PLACE_BUTTON, size)
-            val red = profile.rect(InterfaceLayoutProfile.Target.PLACE_RED_PROBE, size)
-            val palette = profile.rect(InterfaceLayoutProfile.Target.PALETTE_GRID, size)
-
-            drawTarget(canvas, top, topBottomPaint, InterfaceLayoutProfile.Target.TOP_BOUNDARY, "Верхняя")
-            drawTarget(canvas, bottom, topBottomPaint, InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY, "Нижняя")
-            drawTarget(canvas, left, leftBoundaryPaint, InterfaceLayoutProfile.Target.LEFT_BOUNDARY, "Левая")
-            drawTarget(canvas, color, colorButtonPaint, InterfaceLayoutProfile.Target.COLOR_BUTTON, "Цвет")
-            drawTarget(canvas, place, placeButtonPaint, InterfaceLayoutProfile.Target.PLACE_BUTTON, "Поставить")
-            drawTarget(canvas, red, redProbePaint, InterfaceLayoutProfile.Target.PLACE_RED_PROBE, "Красная зона")
-
-            // Each cell previews its real Pixel Battle swatch color. The full
-            // 4×4 palette remains one movable and resizable editor target.
-            drawPaletteCells(canvas, palette)
-            val cellWidth = palette.width / 4f
-            val cellHeight = palette.height / 4f
-            for (column in 1..3) {
-                val x = palette.left + column * cellWidth
-                canvas.drawLine(x, palette.top.toFloat(), x, palette.bottomExclusive.toFloat(), gridLinePaint)
+            val selected = profile.rect(selectedTarget, screenSize)
+            val left = (selected.left - frameLeft).toFloat()
+            val top = (selected.top - frameTop).toFloat()
+            val right = (selected.rightExclusive - frameLeft).toFloat()
+            val bottom = (selected.bottomExclusive - frameTop).toFloat()
+            if (selectedTarget == InterfaceLayoutProfile.Target.PALETTE_GRID) {
+                drawPaletteCells(canvas, left, top, right, bottom)
+                val cellWidth = (right - left) / 4f
+                val cellHeight = (bottom - top) / 4f
+                for (column in 1..3) {
+                    val x = left + column * cellWidth
+                    canvas.drawLine(x, top, x, bottom, gridLinePaint)
+                }
+                for (row in 1..3) {
+                    val y = top + row * cellHeight
+                    canvas.drawLine(left, y, right, y, gridLinePaint)
+                }
+            } else {
+                canvas.drawRect(left, top, right, bottom, fillPaint)
             }
-            for (row in 1..3) {
-                val y = palette.top + row * cellHeight
-                canvas.drawLine(palette.left.toFloat(), y, palette.rightExclusive.toFloat(), y, gridLinePaint)
-            }
-            drawTarget(canvas, palette, paletteGridPaint, InterfaceLayoutProfile.Target.PALETTE_GRID, "Сетка 4×4")
+            canvas.drawRect(left, top, right, bottom, borderPaint)
+            val handleSize = dp(14).toFloat()
+            canvas.drawRect(
+                right - handleSize / 2f, bottom - handleSize / 2f,
+                right + handleSize / 2f, bottom + handleSize / 2f,
+                handlePaint
+            )
+            canvas.drawText(
+                selectedTarget.label,
+                (left + dp(3)).coerceAtLeast(dp(2).toFloat()),
+                (top - dp(6)).coerceAtLeast(dp(14).toFloat()),
+                labelPaint
+            )
         }
 
         private fun drawPaletteCells(
             canvas: Canvas,
-            rect: GameUiProfile.ScreenRect
+            left: Float,
+            top: Float,
+            right: Float,
+            bottom: Float
         ) {
-            val cellWidth = rect.width / 4f
-            val cellHeight = rect.height / 4f
-            val inset = dp(1).toFloat()
+            val cellWidth = (right - left) / 4f
+            val cellHeight = (bottom - top) / 4f
             for (row in 0 until 4) {
                 for (column in 0 until 4) {
                     val hex = PaletteGrid.colorAt(row, column) ?: continue
-                    val left = rect.left + column * cellWidth + inset
-                    val top = rect.top + row * cellHeight + inset
-                    val right = rect.left + (column + 1) * cellWidth - inset
-                    val bottom = rect.top + (row + 1) * cellHeight - inset
-                    if (right <= left || bottom <= top) continue
                     paletteSwatchPaint.color = Color.parseColor(hex)
                     paletteSwatchPaint.alpha = 0xA8
-                    canvas.drawRect(left, top, right, bottom, paletteSwatchPaint)
+                    canvas.drawRect(
+                        left + column * cellWidth + dp(1),
+                        top + row * cellHeight + dp(1),
+                        left + (column + 1) * cellWidth - dp(1),
+                        top + (row + 1) * cellHeight - dp(1),
+                        paletteSwatchPaint
+                    )
                 }
-            }
-        }
-
-        private fun drawTarget(
-            canvas: Canvas,
-            rect: GameUiProfile.ScreenRect,
-            fill: Paint,
-            target: InterfaceLayoutProfile.Target,
-            label: String
-        ) {
-            canvas.drawRect(
-                rect.left.toFloat(), rect.top.toFloat(),
-                rect.rightExclusive.toFloat(), rect.bottomExclusive.toFloat(), fill
-            )
-            if (selectedTarget == target) {
-                canvas.drawRect(
-                    rect.left.toFloat(), rect.top.toFloat(),
-                    rect.rightExclusive.toFloat(), rect.bottomExclusive.toFloat(), selectedPaint
-                )
-                val handleSize = dp(12).toFloat()
-                canvas.drawRect(
-                    rect.rightExclusive - handleSize,
-                    rect.bottomExclusive - handleSize,
-                    rect.rightExclusive + handleSize,
-                    rect.bottomExclusive + handleSize,
-                    handlePaint
-                )
-                canvas.drawText(
-                    label,
-                    rect.left.toFloat() + dp(3),
-                    (rect.top - dp(6)).coerceAtLeast(dp(14)).toFloat(),
-                    labelPaint
-                )
             }
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            val size = GameUiProfile.ScreenSize(width, height)
-            val rect = profile.rect(selectedTarget, size)
+            val selected = profile.rect(selectedTarget, screenSize)
+            val left = (selected.left - frameLeft).toFloat()
+            val top = (selected.top - frameTop).toFloat()
+            val right = (selected.rightExclusive - frameLeft).toFloat()
+            val bottom = (selected.bottomExclusive - frameTop).toFloat()
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    lastX = event.x
-                    lastY = event.y
-                    val handleRadius = dp(28).toFloat()
-                    val hitSlop = dp(22).toFloat()
-                    activeGesture = event.x >= rect.left - hitSlop &&
-                        event.x <= rect.rightExclusive + hitSlop &&
-                        event.y >= rect.top - hitSlop &&
-                        event.y <= rect.bottomExclusive + hitSlop
-                    resizing = activeGesture &&
-                        event.x >= rect.rightExclusive - handleRadius &&
-                        event.y >= rect.bottomExclusive - handleRadius
+                    val hitSlop = dp(18).toFloat()
+                    activeGesture = event.x >= left - hitSlop &&
+                        event.x <= right + hitSlop &&
+                        event.y >= top - hitSlop &&
+                        event.y <= bottom + hitSlop
+                    if (!activeGesture) return false
+                    lastRawX = event.rawX
+                    lastRawY = event.rawY
+                    val handleRadius = dp(30).toFloat()
+                    resizing = selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
+                        selectedTarget != InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY &&
+                        selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY &&
+                        event.x >= right - handleRadius &&
+                        event.y >= bottom - handleRadius
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!activeGesture) return true
-                    val dxPixels = event.x - lastX
-                    val dyPixels = event.y - lastY
-                    lastX = event.x
-                    lastY = event.y
-                    if (dxPixels == 0f && dyPixels == 0f) return true
-
-                    val next = if (resizing &&
-                        selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
-                        selectedTarget != InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY &&
-                        selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY
-                    ) {
+                    if (!activeGesture) return false
+                    val dx = event.rawX - lastRawX
+                    val dy = event.rawY - lastRawY
+                    lastRawX = event.rawX
+                    lastRawY = event.rawY
+                    if (dx == 0f && dy == 0f) return true
+                    val next = if (resizing) {
                         val scaleDelta = (
-                            dxPixels / rect.width.coerceAtLeast(1) +
-                                dyPixels / rect.height.coerceAtLeast(1)
+                            dx / selected.width.coerceAtLeast(1) +
+                                dy / selected.height.coerceAtLeast(1)
                             ) / 2f
                         profile.adjusted(
                             selectedTarget,
@@ -1333,8 +1402,8 @@ class TemplateOverlayService : Service() {
                     } else {
                         profile.adjusted(
                             selectedTarget,
-                            moveX = dxPixels / width.toFloat().coerceAtLeast(1f),
-                            moveY = dyPixels / height.toFloat().coerceAtLeast(1f)
+                            moveX = dx / screenSize.width.toFloat().coerceAtLeast(1f),
+                            moveY = dy / screenSize.height.toFloat().coerceAtLeast(1f)
                         )
                     }.validated()
                     profile = next
@@ -1349,7 +1418,7 @@ class TemplateOverlayService : Service() {
                     return true
                 }
             }
-            return true
+            return false
         }
     }
 

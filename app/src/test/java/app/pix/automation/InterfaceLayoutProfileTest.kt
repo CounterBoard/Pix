@@ -116,6 +116,36 @@ class InterfaceLayoutProfileTest {
     }
 
     @Test
+    fun resettingOneTargetRestoresOnlyThatTargetFromTheEditorBaseline() {
+        val baseline = profile()
+        val changed = baseline
+            .adjusted(InterfaceLayoutProfile.Target.COLOR_BUTTON, moveX = 0.03f, moveY = 0.02f)
+            .adjusted(InterfaceLayoutProfile.Target.PALETTE_GRID, scale = 1.2f)
+
+        val reset = changed.resetTarget(InterfaceLayoutProfile.Target.COLOR_BUTTON, baseline)
+
+        assertEquals(baseline.colorButton, reset.colorButton)
+        assertEquals(changed.paletteGrid, reset.paletteGrid)
+        assertEquals(changed.placeButton, reset.placeButton)
+    }
+
+    @Test
+    fun resettingPlaceButtonAlsoRestoresItsRedProbe() {
+        val baseline = profile()
+        val changed = baseline.adjusted(
+            InterfaceLayoutProfile.Target.PLACE_BUTTON,
+            moveX = -0.02f,
+            moveY = 0.01f,
+            scale = 1.1f
+        )
+
+        val reset = changed.resetTarget(InterfaceLayoutProfile.Target.PLACE_BUTTON, baseline)
+
+        assertEquals(baseline.placeButton, reset.placeButton)
+        assertEquals(baseline.placeRedProbe, reset.placeRedProbe)
+    }
+
+    @Test
     fun boundaryChangesAreClampedAndRemainOrdered() {
         val original = profile()
         val top = original.adjusted(

@@ -85,6 +85,24 @@ data class InterfaceLayoutProfile(
         }
     }
 
+    /**
+     * Restores only the selected control to the geometry captured when the
+     * editor was opened. Other manual adjustments remain untouched.
+     */
+    fun resetTarget(target: Target, baseline: InterfaceLayoutProfile): InterfaceLayoutProfile =
+        when (target) {
+            Target.TOP_BOUNDARY -> copy(canvasTop = baseline.canvasTop)
+            Target.BOTTOM_BOUNDARY -> copy(canvasBottom = baseline.canvasBottom)
+            Target.LEFT_BOUNDARY -> copy(canvasLeft = baseline.canvasLeft)
+            Target.COLOR_BUTTON -> copy(colorButton = baseline.colorButton)
+            Target.PLACE_BUTTON -> copy(
+                placeButton = baseline.placeButton,
+                placeRedProbe = baseline.placeRedProbe
+            )
+            Target.PLACE_RED_PROBE -> copy(placeRedProbe = baseline.placeRedProbe)
+            Target.PALETTE_GRID -> copy(paletteGrid = baseline.paletteGrid)
+        }.validated()
+
     fun validated(): InterfaceLayoutProfile = copy(
         canvasLeft = canvasLeft.coerceIn(MIN_CANVAS_LEFT, MAX_CANVAS_LEFT),
         canvasTop = canvasTop.coerceIn(MIN_CANVAS_TOP, canvasBottom - MIN_CANVAS_GAP),
