@@ -70,6 +70,8 @@ class PixAccessibilityService : AccessibilityService() {
     private var nextCellRunnable: Runnable? = null
     private var lastScreenshotRequestAtMs = 0L
     private var screenshotInFlight = false
+    private var adaptiveAlignmentCandidate: BoardScaleCalibrator.Alignment? = null
+    private var adaptiveAlignmentAgreement = 0
 
     private val commandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -79,8 +81,6 @@ class PixAccessibilityService : AccessibilityService() {
                     ACTION_STOP_DRAW -> stopDrawing()
                     ACTION_TOGGLE_GUARD -> toggleGuardMode()
                     ACTION_AUTO_ALIGN_TEMPLATE -> autoAlignTemplate()
-                    ACTION_ALIGNMENT_CONFIRMED -> onAlignmentConfirmed()
-                    ACTION_ALIGNMENT_CANCELLED -> onAlignmentCancelled()
                 }
             } catch (error: Exception) {
                 pauseDrawing("Pix восстановился после внутренней ошибки: ${error.message ?: error.javaClass.simpleName}")
@@ -101,8 +101,6 @@ class PixAccessibilityService : AccessibilityService() {
             addAction(ACTION_STOP_DRAW)
             addAction(ACTION_TOGGLE_GUARD)
             addAction(ACTION_AUTO_ALIGN_TEMPLATE)
-            addAction(ACTION_ALIGNMENT_CONFIRMED)
-            addAction(ACTION_ALIGNMENT_CANCELLED)
         }
         if (!commandReceiverRegistered) {
             try {
@@ -211,9 +209,9 @@ class PixAccessibilityService : AccessibilityService() {
 
 
     /**
-     * Aligns the template using the user's 5x5 L-shaped marker.
-     * The shared lower-left marker cell defines the template anchor; the
-     * spacing between the five cells on each arm defines the cell pitch.
+     * The L marker provides a coarse anchor and independent X/Y pitch. Two
+     * separate screenshots then refine that estimate against repeated canvas
+     * boundaries. The best-supported geometry is applied automatically.
      */
     private fun autoAlignTemplate() {
         if (running) {
@@ -242,180 +240,288 @@ class PixAccessibilityService : AccessibilityService() {
         running = true
         paused = false
         alignmentInProgress = true
-        // When protection was already requested, resume it as soon as the
-        // newly detected guide geometry has been stored by the overlay service.
         startAfterAlignment = guardMode
         automationRequested = guardMode
         automationDrawing = false
-        toast("Ищу угловой маркер 5×5: пять клеток вверх и пять вправо одним цветом…")
-        captureWithGuideHidden { screen ->
+        adaptiveAlignmentCandidate = null
+        adaptiveAlignmentAgreement = 0
+        toast("Ищу маркер 5×5 и уточняю сетку полотна по двум снимкам экрана…")
+
+        captureWithGuideHidden { firstScreen ->
             if (!running || paused) {
-                screen.recycle()
+                firstScreen.recycle()
                 alignmentInProgress = false
                 return@captureWithGuideHidden
             }
 
-            val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-            val search = GameUiProfile.calibrationSearchRect(size)
-            if (search.left < 0 || search.top < 0 || search.width <= 0 || search.height <= 0 ||
-                search.left + search.width > screen.width ||
-                search.top + search.height > screen.height
-            ) {
-                screen.recycle()
-                pauseDrawing("Не удалось определить безопасную область игрового поля.")
+            val firstSize = GameUiProfile.ScreenSize(firstScreen.width, firstScreen.height)
+            val firstSearch = GameUiProfile.calibrationSearchRect(firstSize)
+            if (!isValidSearchArea(firstSearch, firstSize)) {
+                firstScreen.recycle()
+                failAutomaticAlignment("Не удалось определить безопасную область игрового поля.")
                 return@captureWithGuideHidden
             }
 
-            // Only copy the board rectangle: the previous implementation duplicated
-            // the entire screenshot even though calibration never examines the HUD.
-            val pixels = IntArray(search.width * search.height)
-            screen.getPixels(
-                pixels, 0, search.width,
-                search.left, search.top, search.width, search.height
+            val firstPixels = copySearchArea(firstScreen, firstSearch)
+            val firstIgnored = calibrationIgnoredAreas(firstSize, firstSearch, prefs)
+            val localArea = BoardScaleCalibrator.Bounds(
+                0, 0, firstSearch.width, firstSearch.height
+            )
+            val detection = BoardScaleCalibrator.detectCornerMarker(
+                firstSearch.width,
+                firstSearch.height,
+                firstPixels,
+                localArea,
+                firstIgnored
             )
 
-            val ignoredAreas = mutableListOf<BoardScaleCalibrator.Bounds>()
-            val hud = GameUiProfile.coordinateHudRect(size)
-            ignoredAreas += BoardScaleCalibrator.Bounds(hud.left, hud.top, hud.width, hud.height)
-
-            val controlX = prefs.getInt(TemplateOverlayService.KEY_CONTROL_X, -1)
-            val controlY = prefs.getInt(TemplateOverlayService.KEY_CONTROL_Y, -1)
-            val controlWidth = prefs.getInt(TemplateOverlayService.KEY_CONTROL_WIDTH, 0)
-            val controlHeight = prefs.getInt(TemplateOverlayService.KEY_CONTROL_HEIGHT, 0)
-            if (controlX >= 0 && controlY >= 0 && controlWidth > 0 && controlHeight > 0) {
-                ignoredAreas += BoardScaleCalibrator.Bounds(
-                    controlX, controlY, controlWidth, controlHeight
-                )
-            }
-
-            val localIgnoredAreas = ignoredAreas.mapNotNull { area ->
-                val left = maxOf(area.left, search.left)
-                val top = maxOf(area.top, search.top)
-                val right = minOf(area.rightExclusive, search.left + search.width)
-                val bottom = minOf(area.bottomExclusive, search.top + search.height)
-                if (right <= left || bottom <= top) null else BoardScaleCalibrator.Bounds(
-                    left - search.left, top - search.top, right - left, bottom - top
-                )
-            }
-            val localDetection = BoardScaleCalibrator.detectCornerMarker(
-                search.width,
-                search.height,
-                pixels,
-                BoardScaleCalibrator.Bounds(0, 0, search.width, search.height),
-                localIgnoredAreas
-            )
-            screen.recycle()
-            val detection = when (localDetection) {
-                is BoardScaleCalibrator.Detection.Found ->
-                    BoardScaleCalibrator.Detection.Found(
-                        localDetection.alignment.copy(
-                            leftGridLine = localDetection.alignment.leftGridLine + search.left,
-                            bottomGridLine = localDetection.alignment.bottomGridLine + search.top
-                        )
-                    )
-                BoardScaleCalibrator.Detection.NotFound -> localDetection
-            }
-
-            running = false
-            paused = false
-            alignmentInProgress = false
             when (detection) {
                 BoardScaleCalibrator.Detection.NotFound -> {
-                    startAfterAlignment = false
-                    automationRequested = false
-                    automationDrawing = false
-                    guardMode = false
-                    toast(
+                    firstScreen.recycle()
+                    failAutomaticAlignment(
                         "Не найден маркер. Нарисуйте на поле угловую букву Г: 5 клеток вверх " +
                             "и 5 вправо одним цветом, с общей угловой клеткой. Другие клетки " +
                             "внутри квадрата 5×5 должны оставаться пустыми."
                     )
                 }
                 is BoardScaleCalibrator.Detection.Found -> {
-                    val grid = detection.alignment
+                    val marker = detection.alignment
                     val minimumConfidence = minOf(
-                        grid.horizontalConfidence,
-                        grid.verticalConfidence
+                        marker.horizontalConfidence, marker.verticalConfidence
                     )
                     if (minimumConfidence < MIN_ALIGNMENT_CONFIDENCE) {
-                        startAfterAlignment = false
-                        automationRequested = false
-                        automationDrawing = false
-                        guardMode = false
-                        toast(
-                            "Узор найден, но точность недостаточна: " +
-                                "X ${(grid.horizontalConfidence * 100).roundToInt()}%, " +
-                                "Y ${(grid.verticalConfidence * 100).roundToInt()}%. " +
-                                "Проверьте, что все 9 клеток Г-узора одного цвета, и повторите."
-                        )
-                        return@captureWithGuideHidden
-                    }
-                    val left = grid.leftGridLine.roundToInt()
-                    val bottom = grid.bottomGridLine.roundToInt()
-                    val width = (grid.cellWidth * gridWidth).roundToInt()
-                    val height = (grid.cellHeight * gridHeight).roundToInt()
-                    val top = bottom - height
-                    val fitsBoard = width > 0 && height > 0 &&
-                        left >= search.left &&
-                        left + width <= search.left + search.width &&
-                        top >= search.top &&
-                        bottom <= search.top + search.height
-
-                    if (!fitsBoard) {
-                        startAfterAlignment = false
-                        automationRequested = false
-                        automationDrawing = false
-                        guardMode = false
-                        toast(
-                            "Сетка найдена, но шаблон целиком не помещается в видимую область поля. " +
-                                "Уменьшите масштаб карты и повторите."
+                        firstScreen.recycle()
+                        failAutomaticAlignment(
+                            "Маркер найден, но его точность недостаточна: " +
+                                "X \${(marker.horizontalConfidence * 100).roundToInt()}%, " +
+                                "Y \${(marker.verticalConfidence * 100).roundToInt()}%. " +
+                                "Проверьте все 9 клеток узора и повторите."
                         )
                         return@captureWithGuideHidden
                     }
 
-                    sendBroadcast(
-                        Intent(TemplateOverlayService.ACTION_APPLY_AUTO_ALIGNMENT)
-                            .setPackage(packageName)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_X, left)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_Y, top)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_WIDTH, width)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_HEIGHT, height)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CELL_WIDTH, grid.cellWidth)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CELL_HEIGHT, grid.cellHeight)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CONFIDENCE_X, grid.horizontalConfidence)
-                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CONFIDENCE_Y, grid.verticalConfidence)
+                    // Refine from the first frame while the guide is already hidden.
+                    val firstRefinement = BoardGridRefiner.refine(
+                        firstSearch.width,
+                        firstSearch.height,
+                        firstPixels,
+                        localArea,
+                        marker,
+                        gridWidth,
+                        gridHeight,
+                        firstIgnored
                     )
-                    val cellWidthText = String.format(java.util.Locale.US, "%.2f", grid.cellWidth)
-                    val cellHeightText = String.format(java.util.Locale.US, "%.2f", grid.cellHeight)
-                    toast(
-                        "Маркер найден. Проверьте опорную точку, размер клетки " +
-                            "${cellWidthText} × ${cellHeightText} px и точность X/Y " +
-                            "${(grid.horizontalConfidence * 100).roundToInt()}% / " +
-                            "${(grid.verticalConfidence * 100).roundToInt()}% в окне подтверждения."
+                    val markerOnScreen = marker.copy(
+                        leftGridLine = marker.leftGridLine + firstSearch.left,
+                        bottomGridLine = marker.bottomGridLine + firstSearch.top
                     )
+                    val firstRefinementOnScreen = offsetGridRefinement(
+                        firstRefinement, firstSearch.left, firstSearch.top
+                    )
+                    firstScreen.recycle()
+
+                    publishAutomationStatus(
+                        "Маркер найден. Проверяю повторяемость линий сетки по второму снимку…"
+                    )
+                    captureWithGuideHidden second@{ secondScreen ->
+                        if (!running || paused) {
+                            secondScreen.recycle()
+                            return@second
+                        }
+
+                        val secondSize = GameUiProfile.ScreenSize(
+                            secondScreen.width, secondScreen.height
+                        )
+                        val secondSearch = GameUiProfile.calibrationSearchRect(secondSize)
+                        val secondRefinementOnScreen =
+                            if (secondSize == firstSize &&
+                                secondSearch.left == firstSearch.left &&
+                                secondSearch.top == firstSearch.top &&
+                                secondSearch.width == firstSearch.width &&
+                                secondSearch.height == firstSearch.height
+                            ) {
+                                val secondPixels = copySearchArea(secondScreen, secondSearch)
+                                val secondIgnored = calibrationIgnoredAreas(
+                                    secondSize, secondSearch, prefs
+                                )
+                                val secondLocal = BoardGridRefiner.refine(
+                                    secondSearch.width,
+                                    secondSearch.height,
+                                    secondPixels,
+                                    BoardScaleCalibrator.Bounds(
+                                        0, 0, secondSearch.width, secondSearch.height
+                                    ),
+                                    marker,
+                                    gridWidth,
+                                    gridHeight,
+                                    secondIgnored
+                                )
+                                offsetGridRefinement(
+                                    secondLocal, secondSearch.left, secondSearch.top
+                                )
+                            } else {
+                                BoardGridRefiner.Refinement(null, null)
+                            }
+                        secondScreen.recycle()
+
+                        val refined = BoardGridRefiner.combine(
+                            markerOnScreen,
+                            firstRefinementOnScreen,
+                            secondRefinementOnScreen
+                        )
+                        finishAutomaticAlignment(refined, firstSearch)
+                    }
                 }
             }
         }
     }
 
+    private fun isValidSearchArea(
+        area: GameUiProfile.ScreenRect,
+        size: GameUiProfile.ScreenSize
+    ): Boolean =
+        area.left >= 0 && area.top >= 0 &&
+            area.width > 0 && area.height > 0 &&
+            area.left + area.width <= size.width &&
+            area.top + area.height <= size.height
 
-    private fun onAlignmentConfirmed() {
-        if (!startAfterAlignment) return
-        startAfterAlignment = false
-        handler.postDelayed({
-            if (!running && !paused) startDrawing()
-        }, START_AFTER_ALIGNMENT_DELAY_MS)
+    private fun copySearchArea(
+        screen: Bitmap,
+        area: GameUiProfile.ScreenRect
+    ): IntArray = IntArray(area.width * area.height).also { pixels ->
+        screen.getPixels(
+            pixels, 0, area.width,
+            area.left, area.top, area.width, area.height
+        )
     }
 
-    private fun onAlignmentCancelled() {
+    /** Return HUD/control exclusions relative to the cropped board image. */
+    private fun calibrationIgnoredAreas(
+        size: GameUiProfile.ScreenSize,
+        search: GameUiProfile.ScreenRect,
+        prefs: android.content.SharedPreferences
+    ): List<BoardScaleCalibrator.Bounds> {
+        val absolute = mutableListOf<BoardScaleCalibrator.Bounds>()
+        val hud = GameUiProfile.coordinateHudRect(size)
+        absolute += BoardScaleCalibrator.Bounds(hud.left, hud.top, hud.width, hud.height)
+
+        val controlX = prefs.getInt(TemplateOverlayService.KEY_CONTROL_X, -1)
+        val controlY = prefs.getInt(TemplateOverlayService.KEY_CONTROL_Y, -1)
+        val controlWidth = prefs.getInt(TemplateOverlayService.KEY_CONTROL_WIDTH, 0)
+        val controlHeight = prefs.getInt(TemplateOverlayService.KEY_CONTROL_HEIGHT, 0)
+        if (controlX >= 0 && controlY >= 0 && controlWidth > 0 && controlHeight > 0) {
+            absolute += BoardScaleCalibrator.Bounds(
+                controlX, controlY, controlWidth, controlHeight
+            )
+        }
+
+        return absolute.mapNotNull { area ->
+            val left = maxOf(area.left, search.left)
+            val top = maxOf(area.top, search.top)
+            val right = minOf(area.rightExclusive, search.left + search.width)
+            val bottom = minOf(area.bottomExclusive, search.top + search.height)
+            if (right <= left || bottom <= top) null else BoardScaleCalibrator.Bounds(
+                left - search.left, top - search.top, right - left, bottom - top
+            )
+        }
+    }
+
+    private fun offsetGridRefinement(
+        refinement: BoardGridRefiner.Refinement,
+        offsetX: Int,
+        offsetY: Int
+    ) = BoardGridRefiner.Refinement(
+        horizontal = refinement.horizontal?.let {
+            it.copy(origin = it.origin + offsetX)
+        },
+        vertical = refinement.vertical?.let {
+            it.copy(origin = it.origin + offsetY)
+        }
+    )
+
+    private fun finishAutomaticAlignment(
+        alignment: BoardScaleCalibrator.Alignment,
+        search: GameUiProfile.ScreenRect
+    ) {
+        if (!running || paused) return
+        val left = alignment.leftGridLine.roundToInt()
+        val bottom = alignment.bottomGridLine.roundToInt()
+        val width = (alignment.cellWidth * gridWidth).roundToInt()
+        val height = (alignment.cellHeight * gridHeight).roundToInt()
+        val top = bottom - height
+        val fitsBoard = width > 0 && height > 0 &&
+            left >= search.left &&
+            left + width <= search.left + search.width &&
+            top >= search.top &&
+            bottom <= search.top + search.height
+
+        if (!fitsBoard) {
+            failAutomaticAlignment(
+                "Сетка найдена, но шаблон целиком не помещается в видимую область поля. " +
+                    "Уменьшите масштаб карты и повторите."
+            )
+            return
+        }
+
+        guideX = left
+        guideY = top
+        guideWidth = width
+        guideHeight = height
+        sendAlignmentToOverlay(left, top, width, height)
+
+        running = false
+        paused = false
+        alignmentInProgress = false
+        automationDrawing = false
+        automationRequested = guardMode
+
+        val gridDetails = buildString {
+            append("Размер клетки ")
+            append(String.format(java.util.Locale.US, "%.2f × %.2f px", alignment.cellWidth, alignment.cellHeight))
+            append(". Точность маркера X/Y ")
+            append("\${(alignment.horizontalConfidence * 100).roundToInt()}% / ")
+            append("\${(alignment.verticalConfidence * 100).roundToInt()}%.")
+            val gridAxes = mutableListOf<String>()
+            if (alignment.horizontalConfidence > MIN_ALIGNMENT_CONFIDENCE) gridAxes += "X"
+            if (alignment.verticalConfidence > MIN_ALIGNMENT_CONFIDENCE) gridAxes += "Y"
+            if (gridAxes.isNotEmpty()) {
+                append(" Сетка полотна уточнила оси ")
+                append(gridAxes.joinToString("/"))
+                append(".")
+            } else {
+                append(" Видимая сетка не дала достаточного сигнала; оставлена геометрия маркера.")
+            }
+        }
+        toast("Шаблон автоматически совмещён. $gridDetails")
+
+        if (startAfterAlignment) {
+            startAfterAlignment = false
+            handler.postDelayed({
+                if (!running && !paused) startDrawing()
+            }, START_AFTER_ALIGNMENT_DELAY_MS)
+        }
+    }
+
+    private fun failAutomaticAlignment(message: String) {
+        running = false
+        paused = false
+        alignmentInProgress = false
         startAfterAlignment = false
         automationRequested = false
-        if (guardMode) {
-            guardMode = false
-            toast("Совмещение отменено. Защита выключена, шаблон не изменён.")
-        } else {
-            toast("Совмещение отменено. Шаблон оставлен без изменений.")
-        }
+        automationDrawing = false
+        if (guardMode) guardMode = false
+        toast(message)
+    }
+
+    private fun sendAlignmentToOverlay(x: Int, y: Int, width: Int, height: Int) {
+        sendBroadcast(
+            Intent(TemplateOverlayService.ACTION_APPLY_AUTO_ALIGNMENT)
+                .setPackage(packageName)
+                .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_X, x)
+                .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_Y, y)
+                .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_WIDTH, width)
+                .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_HEIGHT, height)
+        )
     }
 
     private fun startDrawing() {
@@ -1561,8 +1667,6 @@ class PixAccessibilityService : AccessibilityService() {
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
         const val ACTION_TOGGLE_GUARD = "app.pix.automation.TOGGLE_GUARD"
         const val ACTION_AUTO_ALIGN_TEMPLATE = "app.pix.automation.AUTO_ALIGN_TEMPLATE"
-        const val ACTION_ALIGNMENT_CONFIRMED = "app.pix.automation.ALIGNMENT_CONFIRMED"
-        const val ACTION_ALIGNMENT_CANCELLED = "app.pix.automation.ALIGNMENT_CANCELLED"
 
         const val SERVICE_STATE_PREFS = "pix_accessibility_service_state"
         const val SERVICE_CONNECTED = "service_connected"
