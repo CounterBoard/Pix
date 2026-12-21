@@ -38,7 +38,7 @@ No live screen preview or manual two-point calibration screen is part of the wor
 Before the floating template can be shown, Pix requires a two-stage interface check:
 
 1. With the Pixel Battle palette closed, Pix detects the main screen. It verifies the full-width horizontal separators, the framed «Онлайн» counter, the «Цвет» control and the «ПОСТАВИТЬ» button.
-2. The user opens the palette. Pix then verifies the complete known 4×4 arrangement of sixteen color swatches and stores the grid geometry. The template button and manual editor become available only after both checks succeed.
+2. The user opens the palette. Pix then verifies the complete known 4×4 arrangement of sixteen color swatches and stores the grid geometry. The manual editor becomes available after the main-screen check so the user can correct the palette grid if needed; the template button remains locked until both checks succeed.
 
 The canvas top boundary is placed just below the lower edge of the «Онлайн» counter, not at the separator below the MILTIPUNK header. The bottom boundary is the top edge of the action bar, and the left boundary excludes the vertical tool strip. There is deliberately no manually adjustable right boundary: the canvas extends to the right edge of the detected play area. The changing coordinate / zoom HUD is excluded using its own detected outline; Pix measures its actual width rather than assuming a fixed player-name length. The floating Pix controls are excluded independently using their current on-screen bounds.
 
