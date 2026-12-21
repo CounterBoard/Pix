@@ -293,20 +293,6 @@ class PixAccessibilityService : AccessibilityService() {
                 }
                 is BoardScaleCalibrator.Detection.Found -> {
                     val marker = detection.alignment
-                    val minimumConfidence = minOf(
-                        marker.horizontalConfidence, marker.verticalConfidence
-                    )
-                    if (minimumConfidence < MIN_ALIGNMENT_CONFIDENCE) {
-                        firstScreen.recycle()
-                        failAutomaticAlignment(
-                            "Маркер найден, но его точность недостаточна: " +
-                                "X ${(marker.horizontalConfidence * 100).roundToInt()}%, " +
-                                "Y ${(marker.verticalConfidence * 100).roundToInt()}%. " +
-                                "Проверьте все 9 клеток узора и повторите."
-                        )
-                        return@captureWithGuideHidden
-                    }
-
                     // Refine from the first frame while the guide is already hidden.
                     val firstRefinement = BoardGridRefiner.refine(
                         firstSearch.width,
@@ -362,10 +348,7 @@ class PixAccessibilityService : AccessibilityService() {
                                 )
                                 val secondMarker = (secondDetection as? BoardScaleCalibrator.Detection.Found)
                                     ?.alignment
-                                    ?.takeIf {
-                                        minOf(it.horizontalConfidence, it.verticalConfidence) >= MIN_ALIGNMENT_CONFIDENCE &&
-                                            markerEstimatesAgree(marker, it)
-                                    }
+                                    ?.takeIf { markerEstimatesAgree(marker, it) }
 
                                 if (secondMarker == null) {
                                     secondScreen.recycle()
@@ -1144,39 +1127,33 @@ class PixAccessibilityService : AccessibilityService() {
                 return@captureWithGuideHidden
             }
             val paletteStillOpen = GameUiProfile.paletteOpen(screen)
-            val placeVisible = GameUiProfile.placeButtonVisible(screen)
             screen.recycle()
 
-            when {
-                paletteStillOpen -> {
-                    tap(GameUiProfile.paletteClose(size)) {
-                        handler.postDelayed({
-                            verifyPlaceAndTap(size, retryAttempt = retryAttempt + 1)
-                        }, UI_SETTLE_MS)
-                    }
-                }
-                placeVisible -> tapPlace(size)
-                retryAttempt < MAX_PLACE_BUTTON_VISIBILITY_RETRIES -> {
-                    publishAutomationStatus(
-                        "Палитра закрыта, ожидаю появления кнопки «ПОСТАВИТЬ» " +
-                            "(${retryAttempt + 1}/$MAX_PLACE_BUTTON_VISIBILITY_RETRIES)…"
-                    )
+            if (paletteStillOpen) {
+                tap(GameUiProfile.paletteClose(size)) {
                     handler.postDelayed({
                         closePaletteIfNeededThenPlace(size, retryAttempt + 1)
-                    }, PLACE_BUTTON_VISIBILITY_RETRY_DELAY_MS)
+                    }, UI_SETTLE_MS)
                 }
-                else -> pauseDrawing(
-                    "Не удалось подтвердить закрытие палитры и наличие кнопки «ПОСТАВИТЬ». " +
-                        "Проверка повторена $MAX_PLACE_BUTTON_VISIBILITY_RETRIES раза."
-                )
+            } else {
+                waitForPlaceButtonReady(size)
             }
         }
     }
 
+    /**
+     * The red #E50914 state is the readiness signal. A non-red frame is normal
+     * while Pixel Battle processes a placed pixel; keep waiting instead of
+     * turning a transient observation into a fatal E03 pause.
+     */
     private fun verifyPlaceAndTap(
         size: GameUiProfile.ScreenSize,
         retryAttempt: Int = 0
     ) {
+        waitForPlaceButtonReady(size)
+    }
+
+    private fun waitForPlaceButtonReady(size: GameUiProfile.ScreenSize) {
         if (!running || paused) return
         captureWithGuideHidden { screen ->
             if (!running || paused) {
@@ -1184,30 +1161,27 @@ class PixAccessibilityService : AccessibilityService() {
                 return@captureWithGuideHidden
             }
             val paletteStillOpen = GameUiProfile.paletteOpen(screen)
-            val placeVisible = GameUiProfile.placeButtonVisible(screen)
+            val placeReady = GameUiProfile.placeButtonReady(screen)
             screen.recycle()
+
             when {
                 paletteStillOpen -> {
-                    if (retryAttempt >= MAX_PLACE_BUTTON_VISIBILITY_RETRIES) {
-                        pauseDrawing("Палитра остаётся открытой после нажатия кнопки закрытия.")
-                    } else {
-                        closePaletteIfNeededThenPlace(size, retryAttempt + 1)
+                    tap(GameUiProfile.paletteClose(size)) {
+                        handler.postDelayed({
+                            waitForPlaceButtonReady(size)
+                        }, UI_SETTLE_MS)
                     }
                 }
-                placeVisible -> tapPlace(size)
-                retryAttempt < MAX_PLACE_BUTTON_VISIBILITY_RETRIES -> {
+                placeReady -> tapPlace(size)
+                else -> {
                     publishAutomationStatus(
-                        "Проверяю появление кнопки «ПОСТАВИТЬ» после закрытия палитры " +
-                            "(${retryAttempt + 1}/$MAX_PLACE_BUTTON_VISIBILITY_RETRIES)…"
+                        "Палитра закрыта. Ожидаю красного состояния кнопки «ПОСТАВИТЬ»… " +
+                            "Прогресс: ${progressPercent()}%."
                     )
                     handler.postDelayed({
-                        verifyPlaceAndTap(size, retryAttempt + 1)
+                        waitForPlaceButtonReady(size)
                     }, PLACE_BUTTON_VISIBILITY_RETRY_DELAY_MS)
                 }
-                else -> pauseDrawing(
-                    "Кнопка «ПОСТАВИТЬ» не распознана после закрытия палитры. " +
-                        "Повторная проверка не помогла."
-                )
             }
         }
     }
@@ -1630,14 +1604,14 @@ class PixAccessibilityService : AccessibilityService() {
         captureWithGuideHidden { screen ->
             try {
                 val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-                // Evaluate automatic recognition without using the saved manual
+                // Evaluate automatic recognition without using the saved detected
                 // geometry as evidence; it is only a fallback after this check.
                 val paletteAlreadyOpen = GameUiProfile.paletteOpen(screen)
                 val layout = if (paletteAlreadyOpen) null else GameUiProfile.detectLayout(screen)
                 val colorButtonFound = !paletteAlreadyOpen && GameUiProfile.colorButtonVisible(screen)
                 val placeButtonFound = GameUiProfile.placeButtonVisible(screen)
                 if (layout == null || !colorButtonFound || !placeButtonFound) {
-                    GameUiProfile.setManualProfile(previousProfile)
+                    GameUiProfile.setDetectedProfile(previousProfile)
                     val details = GameUiProfile.diagnostics(screen)
                     finishInterfaceScan(
                         if (paletteAlreadyOpen) {
@@ -1655,7 +1629,7 @@ class PixAccessibilityService : AccessibilityService() {
                 profile.saveBaseOnly(
                     getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
                 )
-                GameUiProfile.setManualProfile(null)
+                GameUiProfile.setDetectedProfile(null)
                 finishInterfaceScan(
                     "Основной экран найден автоматически. Верхняя граница взята по нижнему краю окна «Онлайн». " +
                         "Теперь откройте палитру Pixel Battle и нажмите «Проверить палитру».",
@@ -1663,7 +1637,7 @@ class PixAccessibilityService : AccessibilityService() {
                     "base"
                 )
             } catch (error: Exception) {
-                GameUiProfile.setManualProfile(previousProfile)
+                GameUiProfile.setDetectedProfile(previousProfile)
                 finishInterfaceScan(
                     "Ошибка определения основного экрана: ${error.message ?: error.javaClass.simpleName}",
                     false,
@@ -1709,28 +1683,28 @@ class PixAccessibilityService : AccessibilityService() {
                 }
 
                 // First search the palette automatically. If that geometry does
-                // not match, try the rectangle the user may have placed manually
-                // in the editor after the base screen was recognized.
-                GameUiProfile.setManualProfile(null)
+                // not match, try the last automatically detected rectangle if a previous scan
+                // saved it and the current screen has compatible geometry.
+                GameUiProfile.setDetectedProfile(null)
                 var detected = GameUiProfile.detectPaletteForSetup(screen)
-                val usedManualGrid = detected == null
+                val usedSavedGrid = detected == null
                 if (detected == null) {
-                    GameUiProfile.setManualProfile(baseProfile)
+                    GameUiProfile.setDetectedProfile(baseProfile)
                     detected = GameUiProfile.detectPaletteForSetup(screen)
                 }
                 if (detected == null) {
-                    GameUiProfile.setManualProfile(null)
+                    GameUiProfile.setDetectedProfile(null)
                     finishInterfaceScan(
                         "Не удалось проверить сетку 4×4. Оставьте видимыми все 16 цветов; " +
-                            "если автоопределение не справляется, откройте «Ручную настройку интерфейса», " +
-                            "передвиньте или измените сетку палитры и повторите проверку.",
+                            "если автоопределение не справляется, проверьте, что все 16 цветных прямоугольников " +
+                            "полностью видны и не перекрыты, затем повторите проверку.",
                         false,
                         "palette"
                     )
                     return@captureWithGuideHidden
                 }
 
-                val grid = if (usedManualGrid) {
+                val grid = if (usedSavedGrid) {
                     baseProfile.paletteGrid
                 } else {
                     val first = detected.center(0, 0)!!
@@ -1746,9 +1720,9 @@ class PixAccessibilityService : AccessibilityService() {
                 }
                 val completed = baseProfile.copy(paletteGrid = grid)
                 completed.savePalette(preferences)
-                GameUiProfile.setManualProfile(completed)
+                GameUiProfile.setDetectedProfile(completed)
                 finishInterfaceScan(
-                    "Все 16 цветов найдены. Профиль интерфейса сохранён: теперь доступен показ шаблона и ручная настройка.",
+                    "Все 16 цветов найдены. Профиль интерфейса сохранён: теперь доступен показ шаблона.",
                     true,
                     "palette"
                 )
@@ -1896,11 +1870,13 @@ class PixAccessibilityService : AccessibilityService() {
                                     val savedProfile = if (interfaceScanInProgress) {
                                         null
                                     } else {
-                                        InterfaceLayoutProfile.read(
-                                            getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+                                        val savedPreferences = getSharedPreferences(
+                                            TemplateOverlayService.PREFS_NAME, MODE_PRIVATE
                                         )
+                                        InterfaceLayoutProfile.read(savedPreferences)
+                                            ?: InterfaceLayoutProfile.readBase(savedPreferences)
                                     }
-                                    GameUiProfile.setManualProfile(savedProfile)
+                                    GameUiProfile.setDetectedProfile(savedProfile)
                                     if (observeScreen) GameUiProfile.observe(captured)
                                     callback(captured)
                                 } catch (error: Exception) {
@@ -2326,14 +2302,12 @@ class PixAccessibilityService : AccessibilityService() {
         private const val TAP_DURATION_MS = 65L
         private const val PLACE_BUTTON_VERIFY_DELAY_MS = 180L
         private const val PLACE_BUTTON_VISIBILITY_RETRY_DELAY_MS = 300L
-        private const val MAX_PLACE_BUTTON_VISIBILITY_RETRIES = 2
         private const val MIN_SCREENSHOT_INTERVAL_MS = 1_050L
         private const val SCREENSHOT_IN_FLIGHT_RECHECK_MS = 100L
         private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
         private const val SCREENSHOT_RETRY_MAX_DELAY_MS = 5_000L
         private const val CELL_COLOR_RECHECK_DELAY_MS = 1_100L
         private const val MAX_CELL_RECOGNITION_RETRIES = 2
-        private const val MIN_ALIGNMENT_CONFIDENCE = 0.65
         private const val START_AFTER_ALIGNMENT_DELAY_MS = 350L
         private const val GUARD_IDLE_RECHECK_DELAY_MS = 2_500L
         private const val LIVE_ALIGNMENT_MIN_CONFIDENCE = 0.28

@@ -47,7 +47,7 @@ class GameUiProfileTest {
             GameUiProfile.ScreenPoint(220f, 1180f), first
         ))
         assertTrue(GameUiProfile.isSafeBoardTap(
-            GameUiProfile.ScreenPoint(350f, 1180f), first
+            GameUiProfile.ScreenPoint(350f, 1140f), first
         ))
 
         val secondSize = GameUiProfile.ScreenSize(694, 1536)
@@ -60,7 +60,7 @@ class GameUiProfileTest {
             GameUiProfile.ScreenPoint(450f, 1275f), second
         ))
         assertTrue(GameUiProfile.isSafeBoardTap(
-            GameUiProfile.ScreenPoint(550f, 1275f), second
+            GameUiProfile.ScreenPoint(550f, 1240f), second
         ))
     }
 
@@ -95,7 +95,7 @@ class GameUiProfileTest {
             placeRedProbe = NormalizedRect(0.69f, 0.84f, 0.72f, 0.85f),
             paletteGrid = NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
         )
-        GameUiProfile.setManualProfile(original)
+        GameUiProfile.setDetectedProfile(original)
         try {
             val size = GameUiProfile.ScreenSize(709, 1536)
             val layout = GameUiProfile.currentLayout(size)
@@ -109,7 +109,7 @@ class GameUiProfileTest {
             assertEquals(0.1388f * size.width, color.x, 1f)
             assertEquals(0.83f * size.width, place.x, 1f)
         } finally {
-            GameUiProfile.setManualProfile(null)
+            GameUiProfile.setDetectedProfile(null)
         }
     }
 
@@ -298,4 +298,24 @@ class GameUiProfileTest {
         )
     }
 
+    @Test
+    fun canvasBottomUsesTopEdgeOfDetectedCoordinateAndZoomHud() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        val hud = GameUiProfile.ScreenRect(22, 1155, 510, 59)
+        val layout = GameUiProfile.layoutFromSeparators(
+            size,
+            headerDividerY = 282,
+            actionBarTopY = 1237,
+            navigationTopY = 1346,
+            detectedHudRect = hud
+        )!!
+        assertEquals(hud.top, layout.boardRect.bottomExclusive)
+    }
+
+    @Test
+    fun estimatedCanvasBottomAlsoStopsAtEstimatedHudTop() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        val hud = GameUiProfile.coordinateHudRect(size)
+        assertEquals(hud.top, GameUiProfile.estimatedCanvasBottom(size))
+    }
 }

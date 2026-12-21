@@ -44,11 +44,11 @@ object BoardScaleCalibrator {
 
     private const val MIN_CELL_PITCH = 1.8
     private const val MAX_CELL_PITCH = 120.0
-    private const val COLOR_EXACT_LIMIT = 11.0
-    private const val DARKENED_RESIDUAL_LIMIT = 10.0
-    private const val MIN_DARKENING_FACTOR = 0.35
+    private const val COLOR_EXACT_LIMIT = 18.0
+    private const val DARKENED_RESIDUAL_LIMIT = 18.0
+    private const val MIN_DARKENING_FACTOR = 0.25
     private const val MAX_DARKENING_FACTOR = 0.98
-    private const val MIN_EXPECTED_CELL_MATCH = 0.60
+    private const val MIN_EXPECTED_CELL_MATCH = 0.45
     private const val MAX_UNEXPECTED_CELL_MATCH = 0.25
 
     fun detectCornerMarker(

@@ -45,7 +45,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var prepareButton: Button
     private lateinit var overlayButton: Button
     private lateinit var interfaceSetupButton: Button
-    private lateinit var manualLayoutButton: Button
     private lateinit var interfaceStatus: TextView
 
     private val imagePicker =
@@ -158,7 +157,7 @@ class MainActivity : ComponentActivity() {
 
         root.addView(sectionTitle("2. Разрешения"), marginParams(top = 20))
         root.addView(TextView(this).apply {
-            text = "Pix использует плавающее окно поверх Telegram и службу специальных возможностей Android для нажатий и проверки отдельных кадров экрана. Отдельная трансляция экрана не нужна. Расположение элементов можно определить автоматически и при необходимости поправить вручную."
+            text = "Pix использует плавающее окно поверх Telegram и службу специальных возможностей Android для нажатий и проверки отдельных кадров экрана. Отдельная трансляция экрана не нужна. Расположение элементов определяется автоматически и повторно проверяется при изменении конфигурации экрана."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 6, bottom = 8))
@@ -180,7 +179,7 @@ class MainActivity : ComponentActivity() {
 
         root.addView(sectionTitle("3. Интерфейс Pixel Battle"), marginParams(top = 20))
         root.addView(TextView(this).apply {
-            text = "Перед первым показом шаблона откройте мастер настройки. Сначала проверьте основной экран Pixel Battle — после этого уже станет доступен ручной редактор границ и кнопок. Затем откройте палитру и проверьте все 16 цветов; если автоопределение не справится, поправьте общую сетку 4×4 вручную и повторите проверку. Показ шаблона откроется только после успешных обоих этапов."
+            text = "Перед первым показом шаблона сохраните основную разметку интерфейса Pixel Battle. Этого достаточно, чтобы показать и совместить изображение. Для автоматического рисования дополнительно откройте палитру и проверьте все 16 цветов; если автоопределение не справится, повторите проверку палитры при открытой и полностью видимой сетке 4×4."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 6, bottom = 8))
@@ -191,16 +190,11 @@ class MainActivity : ComponentActivity() {
         root.addView(interfaceSetupButton)
 
         interfaceStatus = TextView(this).apply {
-            text = "Интерфейс ещё не проверен. Если автоопределение не сработает, доступна ручная расстановка элементов."
+            text = "Интерфейс ещё не проверен. Выполните автоматическое определение интерфейса Pixel Battle."
             textSize = 13f
             setTextColor(0xFFFACC15.toInt())
         }
         root.addView(interfaceStatus, marginParams(top = 8))
-
-        manualLayoutButton = actionButton("Ручная настройка интерфейса") {
-            startManualLayoutEditor()
-        }.apply { isEnabled = true }
-        root.addView(manualLayoutButton, marginParams(top = 8))
 
         root.addView(sectionTitle("4. Плавающий шаблон"), marginParams(top = 20))
         root.addView(TextView(this).apply {
@@ -365,7 +359,7 @@ class MainActivity : ComponentActivity() {
             dimensionsLabel.text =
                 "Восстановлен шаблон: ${restoredArt.gridWidth} × ${restoredArt.gridHeight} клеток • " +
                     "${templateBitmap.width} × ${templateBitmap.height} px"
-            overlayButton.isEnabled = isInterfaceProfileReady()
+            overlayButton.isEnabled = hasBaseInterfaceDetected()
         } else {
             pixelArt = null
             savedTemplate = null
@@ -412,7 +406,7 @@ class MainActivity : ComponentActivity() {
             preview.setImageBitmap(prepared.bitmap)
             dimensionsLabel.text =
                 "Пиксельная сетка: ${prepared.gridWidth} × ${prepared.gridHeight} • итоговый размер: ${prepared.bitmap.width} × ${prepared.bitmap.height} px • маршрут: цветовые области от нижнего левого угла"
-            overlayButton.isEnabled = isInterfaceProfileReady()
+            overlayButton.isEnabled = hasBaseInterfaceDetected()
             Toast.makeText(this, "Пиксельный шаблон подготовлен", Toast.LENGTH_SHORT).show()
         } catch (error: Exception) {
             Toast.makeText(this, error.message ?: "Ошибка подготовки шаблона", Toast.LENGTH_LONG).show()
@@ -446,17 +440,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun startManualLayoutEditor() {
-        if (!Settings.canDrawOverlays(this)) {
-            requestOverlayPermission()
-            return
-        }
-        startForegroundService(
-            Intent(this, TemplateOverlayService::class.java)
-                .putExtra(TemplateOverlayService.EXTRA_EDITOR_MODE, true)
-        )
-    }
-
     private fun currentInterfaceScreenSize(): GameUiProfile.ScreenSize =
         GameUiProfile.ScreenSize(
             resources.displayMetrics.widthPixels.coerceAtLeast(1),
@@ -486,28 +469,28 @@ class MainActivity : ComponentActivity() {
         val palette = preferences.getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
         val ready = isInterfaceProfileReady()
         interfaceStatus.text = when {
-            ready -> "Интерфейс определён: экран, безопасная область и сетка палитры 4×4 сохранены."
-            base -> "Основной экран найден. Можно поправить разметку вручную или проверить сетку 4×4."
-            else -> "Автоопределение ещё не подтвердило экран. Можно открыть ручную настройку и расставить элементы самостоятельно."
+            ready -> "Интерфейс и палитра 4×4 сохранены. Можно показывать шаблон и запускать рисование."
+            base -> "Основная разметка сохранена. Шаблон уже можно показать; палитру 4×4 проверьте перед рисованием."
+            else -> "Автоопределение ещё не подтвердило экран. Повторите проверку интерфейса Pixel Battle."
         }
         interfaceStatus.setTextColor(if (ready) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
-        if (::manualLayoutButton.isInitialized) {
-            manualLayoutButton.isEnabled = true
-        }
         if (::overlayButton.isInitialized) {
-            overlayButton.isEnabled = ready && savedTemplate != null && pixelArt != null
+            overlayButton.isEnabled = base && savedTemplate != null && pixelArt != null
         }
         if (::interfaceSetupButton.isInitialized) {
-            interfaceSetupButton.text = if (ready) "Повторно определить интерфейс Pixel Battle"
-                else "Определить интерфейс Pixel Battle"
+            interfaceSetupButton.text = when {
+                ready -> "Повторно определить интерфейс Pixel Battle"
+                base -> "Проверить палитру 4×4"
+                else -> "Определить интерфейс Pixel Battle"
+            }
         }
     }
 
     private fun showOverlay() {
-        if (!isInterfaceProfileReady()) {
+        if (!hasBaseInterfaceDetected()) {
             Toast.makeText(
                 this,
-                "Сначала определите основной экран Pixel Battle и откройте палитру для проверки 16 цветов.",
+                "Сначала сохраните основную разметку интерфейса Pixel Battle.",
                 Toast.LENGTH_LONG
             ).show()
             return

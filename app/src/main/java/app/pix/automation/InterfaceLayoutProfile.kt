@@ -4,7 +4,7 @@ import android.content.SharedPreferences
 import kotlin.math.abs
 
 /**
- * Persisted Pixel Battle interface geometry. Values are fractions of the
+ * Automatically detected Pixel Battle interface geometry. Values are fractions of the
  * screenshot dimensions, so a profile can be reused on another resolution
  * with the same game layout.
  */
@@ -22,7 +22,7 @@ data class InterfaceLayoutProfile(
     /**
      * Saved normalized coordinates are reusable only while the game viewport
      * keeps approximately the same shape. A different orientation or a
-     * substantially wider/narrower display needs a fresh manual setup; blindly
+     * substantially wider/narrower display needs a fresh automatic detection; blindly
      * stretching the old profile would move taps onto unrelated controls.
      */
     fun isCompatibleWith(size: GameUiProfile.ScreenSize): Boolean {
@@ -35,74 +35,6 @@ data class InterfaceLayoutProfile(
         return abs(currentAspect - referenceAspect) / referenceAspect <= MAX_ASPECT_RATIO_DRIFT
     }
 
-    fun rect(target: Target, size: GameUiProfile.ScreenSize): GameUiProfile.ScreenRect {
-        val normalized = when (target) {
-            Target.TOP_BOUNDARY -> NormalizedRect(0f, canvasTop - LINE_HALF_THICKNESS,
-                1f, canvasTop + LINE_HALF_THICKNESS)
-            Target.BOTTOM_BOUNDARY -> NormalizedRect(0f, canvasBottom - LINE_HALF_THICKNESS,
-                1f, canvasBottom + LINE_HALF_THICKNESS)
-            Target.LEFT_BOUNDARY -> NormalizedRect(canvasLeft - LINE_HALF_THICKNESS, canvasTop,
-                canvasLeft + LINE_HALF_THICKNESS, canvasBottom)
-            Target.COLOR_BUTTON -> colorButton
-            Target.PLACE_BUTTON -> placeButton
-            Target.PLACE_RED_PROBE -> placeRedProbe
-            Target.PALETTE_GRID -> paletteGrid
-        }
-        return normalized.toPixels(size)
-    }
-
-    fun adjusted(
-        target: Target,
-        moveX: Float = 0f,
-        moveY: Float = 0f,
-        scale: Float = 1f
-    ): InterfaceLayoutProfile {
-        val safeScale = scale.coerceIn(MIN_SCALE_STEP, MAX_SCALE_STEP)
-        return when (target) {
-            Target.TOP_BOUNDARY -> copy(
-                canvasTop = (canvasTop + moveY).coerceIn(MIN_CANVAS_TOP, canvasBottom - MIN_CANVAS_GAP)
-            )
-            Target.BOTTOM_BOUNDARY -> copy(
-                canvasBottom = (canvasBottom + moveY).coerceIn(canvasTop + MIN_CANVAS_GAP, MAX_CANVAS_BOTTOM)
-            )
-            Target.LEFT_BOUNDARY -> copy(
-                canvasLeft = (canvasLeft + moveX).coerceIn(MIN_CANVAS_LEFT, MAX_CANVAS_LEFT)
-            )
-            Target.COLOR_BUTTON -> copy(colorButton = colorButton.transformed(moveX, moveY, safeScale))
-            Target.PLACE_BUTTON -> {
-                val next = placeButton.transformed(moveX, moveY, safeScale)
-                val relativeRed = placeRedProbe.relativeTo(placeButton)
-                copy(
-                    placeButton = next,
-                    placeRedProbe = relativeRed.toAbsolute(next).clamped()
-                )
-            }
-            Target.PLACE_RED_PROBE -> copy(
-                placeRedProbe = placeRedProbe.transformed(moveX, moveY, safeScale)
-                    .clampedInside(placeButton)
-            )
-            Target.PALETTE_GRID -> copy(paletteGrid = paletteGrid.transformed(moveX, moveY, safeScale))
-        }
-    }
-
-    /**
-     * Restores only the selected control to the geometry captured when the
-     * editor was opened. Other manual adjustments remain untouched.
-     */
-    fun resetTarget(target: Target, baseline: InterfaceLayoutProfile): InterfaceLayoutProfile =
-        when (target) {
-            Target.TOP_BOUNDARY -> copy(canvasTop = baseline.canvasTop)
-            Target.BOTTOM_BOUNDARY -> copy(canvasBottom = baseline.canvasBottom)
-            Target.LEFT_BOUNDARY -> copy(canvasLeft = baseline.canvasLeft)
-            Target.COLOR_BUTTON -> copy(colorButton = baseline.colorButton)
-            Target.PLACE_BUTTON -> copy(
-                placeButton = baseline.placeButton,
-                placeRedProbe = baseline.placeRedProbe
-            )
-            Target.PLACE_RED_PROBE -> copy(placeRedProbe = baseline.placeRedProbe)
-            Target.PALETTE_GRID -> copy(paletteGrid = baseline.paletteGrid)
-        }.validated()
-
     fun validated(): InterfaceLayoutProfile = copy(
         canvasLeft = canvasLeft.coerceIn(MIN_CANVAS_LEFT, MAX_CANVAS_LEFT),
         canvasTop = canvasTop.coerceIn(MIN_CANVAS_TOP, canvasBottom - MIN_CANVAS_GAP),
@@ -112,32 +44,6 @@ data class InterfaceLayoutProfile(
         placeRedProbe = placeRedProbe.clampedInside(placeButton),
         paletteGrid = paletteGrid.clamped()
     )
-
-    fun save(preferences: SharedPreferences) {
-        val safe = validated()
-        val previousPalette = NormalizedRect(
-            preferences.getFloat("${KEY_PALETTE_GRID}_l", Float.NaN),
-            preferences.getFloat("${KEY_PALETTE_GRID}_t", Float.NaN),
-            preferences.getFloat("${KEY_PALETTE_GRID}_r", Float.NaN),
-            preferences.getFloat("${KEY_PALETTE_GRID}_b", Float.NaN)
-        )
-        val paletteChanged = previousPalette != safe.paletteGrid
-        val baseDetected = preferences.getBoolean(KEY_BASE_DETECTED, false)
-        val paletteDetected = preferences.getBoolean(KEY_PALETTE_DETECTED, false) && !paletteChanged
-        preferences.edit()
-            .putInt(KEY_REFERENCE_WIDTH, safe.referenceWidth)
-            .putInt(KEY_REFERENCE_HEIGHT, safe.referenceHeight)
-            .putFloat(KEY_CANVAS_LEFT, safe.canvasLeft)
-            .putFloat(KEY_CANVAS_TOP, safe.canvasTop)
-            .putFloat(KEY_CANVAS_BOTTOM, safe.canvasBottom)
-            .putRect(KEY_COLOR_BUTTON, safe.colorButton)
-            .putRect(KEY_PLACE_BUTTON, safe.placeButton)
-            .putRect(KEY_PLACE_RED_PROBE, safe.placeRedProbe)
-            .putRect(KEY_PALETTE_GRID, safe.paletteGrid)
-            .putBoolean(KEY_PALETTE_DETECTED, paletteDetected)
-            .putBoolean(KEY_PROFILE_READY, baseDetected && paletteDetected)
-            .apply()
-    }
 
     fun saveBaseOnly(preferences: SharedPreferences) {
         val safe = validated()
@@ -165,16 +71,6 @@ data class InterfaceLayoutProfile(
             .apply()
     }
 
-    enum class Target(val label: String) {
-        TOP_BOUNDARY("Верхняя граница"),
-        BOTTOM_BOUNDARY("Нижняя граница"),
-        LEFT_BOUNDARY("Левая граница"),
-        COLOR_BUTTON("Кнопка «Цвет»"),
-        PLACE_BUTTON("Кнопка «Поставить»"),
-        PLACE_RED_PROBE("Красная зона"),
-        PALETTE_GRID("Сетка палитры")
-    }
-
     companion object {
         const val KEY_REFERENCE_WIDTH = "ui_reference_width"
         const val KEY_REFERENCE_HEIGHT = "ui_reference_height"
@@ -194,9 +90,6 @@ data class InterfaceLayoutProfile(
         private const val MIN_CANVAS_TOP = 0.12f
         private const val MAX_CANVAS_BOTTOM = 0.94f
         private const val MIN_CANVAS_GAP = 0.25f
-        private const val LINE_HALF_THICKNESS = 0.003f
-        private const val MIN_SCALE_STEP = 0.75f
-        private const val MAX_SCALE_STEP = 1.35f
         private const val MAX_ASPECT_RATIO_DRIFT = 0.10
 
         internal fun fromDetected(
@@ -247,32 +140,6 @@ data class InterfaceLayoutProfile(
                 place,
                 red,
                 grid
-            ).validated()
-        }
-
-        /**
-         * Approximate starting geometry for a user who must position every
-         * interface anchor manually because automatic detection failed.
-         * These are editor handles only; they are not trusted until saved.
-         */
-        fun manualDefaults(size: GameUiProfile.ScreenSize): InterfaceLayoutProfile {
-            require(size.width > 0 && size.height > 0)
-            val place = NormalizedRect(0.69f, 0.82f, 0.985f, 0.88f)
-            return InterfaceLayoutProfile(
-                referenceWidth = size.width,
-                referenceHeight = size.height,
-                canvasLeft = 0.13f,
-                canvasTop = 0.24f,
-                canvasBottom = 0.80f,
-                colorButton = NormalizedRect(0.02f, 0.82f, 0.19f, 0.88f),
-                placeButton = place,
-                placeRedProbe = NormalizedRect(
-                    place.left + 0.012f,
-                    (place.top + place.bottom) / 2f - 0.006f,
-                    place.left + 0.040f,
-                    (place.top + place.bottom) / 2f + 0.006f
-                ),
-                paletteGrid = NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
             ).validated()
         }
 
@@ -352,19 +219,6 @@ data class NormalizedRect(
         ((bottom - top) * size.height).toInt().coerceAtLeast(1)
     )
 
-    fun transformed(dx: Float, dy: Float, scale: Float): NormalizedRect {
-        val centerX = (left + right) / 2f + dx
-        val centerY = (top + bottom) / 2f + dy
-        val halfWidth = width * scale / 2f
-        val halfHeight = height * scale / 2f
-        return NormalizedRect(
-            centerX - halfWidth,
-            centerY - halfHeight,
-            centerX + halfWidth,
-            centerY + halfHeight
-        ).clamped()
-    }
-
     fun clamped(): NormalizedRect {
         // Clamp the rectangle as a unit so the minimum dimensions remain
         // possible even when a drag moves a handle beyond the screen edge.
@@ -398,24 +252,6 @@ data class NormalizedRect(
             centerY + safeHeight / 2f
         )
     }
-
-    fun relativeTo(parent: NormalizedRect): NormalizedRect {
-        val width = parent.width.coerceAtLeast(MIN_RECT_SIZE)
-        val height = parent.height.coerceAtLeast(MIN_RECT_SIZE)
-        return NormalizedRect(
-            (left - parent.left) / width,
-            (top - parent.top) / height,
-            (right - parent.left) / width,
-            (bottom - parent.top) / height
-        )
-    }
-
-    fun toAbsolute(parent: NormalizedRect): NormalizedRect = NormalizedRect(
-        parent.left + left * parent.width,
-        parent.top + top * parent.height,
-        parent.left + right * parent.width,
-        parent.top + bottom * parent.height
-    )
 
     fun isValid(): Boolean = left.isFinite() && top.isFinite() &&
         right.isFinite() && bottom.isFinite() &&
