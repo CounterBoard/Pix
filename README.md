@@ -28,6 +28,14 @@ No live screen preview or manual two-point calibration screen is part of the wor
 - The pixelated bitmap is enlarged to the source image's original pixel dimensions using nearest-neighbour scaling; no blur or interpolated off-palette colors are introduced.
 - The overlay and automation use the same prepared pixelated image, so each displayed block maps to one target color.
 
+## Color matching and dithering
+
+- Delta E 76 remains the default color metric to preserve the previous Pix result.
+- Delta E 2000 (CIEDE2000) is an alternative metric and can be selected before preparing a template.
+- The comparison action displays both metrics at the selected logical grid size. It uses compact preview bitmaps rather than generating two full-resolution templates.
+- Floyd–Steinberg dithering is optional and disabled by default. It distributes quantization error to neighbouring cells and can soften gradient banding, but may also create a speckled texture.
+- The selected metric and dithering setting are saved between app launches. Changes take effect after the template is prepared again.
+
 ## Screenshot-derived Pixel Battle UI profile
 
 The tap map is based on the supplied 709×1536 screenshots:
@@ -55,10 +63,16 @@ All screenshot coordinates are scaled from the reference image to the captured d
 - After tapping ПОСТАВИТЬ, Pix polls three adjacent points on the button's left edge (x=505, 510, 515; y=1294 in the 709×1536 reference frame) and advances only after at least two match active red #E50914. This catches both a desaturated/disabled button and the newer stored-pixel spending animation, where the button contracts toward the right and its left edge disappears. Polls are spaced 1.2 seconds apart to avoid Android screenshot-rate errors; the old fixed five-second inter-cell delay is removed. If the button does not return to the active color within the safety timeout, Pix pauses instead of placing another cell. Already-correct cells are skipped.
 - Progress is saved by cell index and the current interaction phase. Pause pauses and Start resumes without re-reading a cell that Pix already selected; Stop stops and resets progress.
 - The floating toolbar's collapse control doubles as its drag handle: a tap toggles collapsed/expanded state, while a drag moves the overlay. The separate grip control has been removed.
-- The crosshair button starts automatic alignment. Pix searches the central board area for the 5×5 L-shaped same-color marker. It first finds candidate color components, then measures the interior-pixel centers of all nine expected marker cells. Five horizontal observations and five vertical observations are fitted independently with least-squares lines, reducing errors from fractional cell pitches, rasterization, and one-pixel gaps. The refined geometry is rechecked against all nine marked cells and all sixteen empty cells. Matches below 65% confidence on either axis are rejected without moving the template. The lower-left corner remains the template anchor; fractional geometry is retained through detection and rounded only when applying Android screen coordinates. The marker area and its one-cell margin are reserved until the end of the drawing order.
+- The crosshair button starts automatic alignment. Pix searches the central board area for the 5×5 L-shaped same-color marker and copies only that board rectangle for calibration instead of duplicating the full screenshot. It finds candidate color components, measures the interior-pixel centers of all nine expected marker cells, and fits five horizontal and five vertical observations independently. The refined geometry is rechecked against all nine marked cells and all sixteen empty cells. Matches below 65% confidence on either axis are rejected. Before applying a valid result, Pix shows the lower-left anchor coordinates, horizontal/vertical cell sizes, and confidence values; the user can apply or cancel. Fractional geometry is retained until Android screen coordinates are applied. The marker area and its one-cell margin are reserved until the end of the drawing order.
 - The floating toolbar now shows a persistent status label. If screen recognition fails, the toast includes captured dimensions plus measured samples for the Цвет border and ПОСТАВИТЬ button, so the exact mismatch can be diagnosed on-device.
 - Unexpected exceptions in a captured-frame callback are caught and displayed as a Pix status instead of silently killing the automation callback.
 - Each drawing/alignment session has a generation ID. Delayed placement-button polls are ignored after pause, stop, service interruption, unbind, or a new run, preventing stale screenshot callbacks from advancing or overwriting reset progress.
+
+## Processing performance and memory
+
+- Source sampling reads image scanlines into a reusable row buffer, reducing per-pixel bitmap calls and temporary allocations.
+- Pix checks image dimensions and available memory before decoding the full source image, then performs a second estimate before creating the full-resolution template.
+- Images above 50 megapixels are rejected. Smaller images may also be rejected when the device does not have enough free memory for safe processing.
 
 ## Permissions
 
