@@ -1474,6 +1474,7 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
         interfaceScanInProgress = true
+        GameUiProfile.setManualProfile(null)
         sendInterfaceSetupStatus(
             "base", false,
             "Проверяю основной экран. Откройте Pixel Battle с закрытой палитрой и оставьте экран без прокрутки."
@@ -1694,6 +1695,14 @@ class PixAccessibilityService : AccessibilityService() {
                             else -> {
                                 try {
                                     val captured = bitmap!!
+                                    val savedProfile = if (interfaceScanInProgress) {
+                                        null
+                                    } else {
+                                        InterfaceLayoutProfile.read(
+                                            getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+                                        )
+                                    }
+                                    GameUiProfile.setManualProfile(savedProfile)
                                     GameUiProfile.observe(captured)
                                     callback(captured)
                                 } catch (error: Exception) {
