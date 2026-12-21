@@ -74,6 +74,21 @@ class InterfaceLayoutProfileTest {
     }
 
     @Test
+    fun redProbeCannotBeDraggedOutsidePlaceButton() {
+        val original = profile()
+        val adjusted = original.adjusted(
+            InterfaceLayoutProfile.Target.PLACE_RED_PROBE,
+            moveX = -0.8f,
+            moveY = 0.9f,
+            scale = 1.3f
+        )
+        assertTrue(adjusted.placeRedProbe.left >= adjusted.placeButton.left)
+        assertTrue(adjusted.placeRedProbe.top >= adjusted.placeButton.top)
+        assertTrue(adjusted.placeRedProbe.right <= adjusted.placeButton.right)
+        assertTrue(adjusted.placeRedProbe.bottom <= adjusted.placeButton.bottom)
+    }
+
+    @Test
     fun boundaryChangesAreClampedAndRemainOrdered() {
         val original = profile()
         val top = original.adjusted(
