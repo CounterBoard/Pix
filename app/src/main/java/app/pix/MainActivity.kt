@@ -446,8 +446,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startManualLayoutEditor() {
-        if (!isInterfaceProfileReady()) {
-            Toast.makeText(this, "Сначала завершите автоматическое определение экрана и палитры.", Toast.LENGTH_LONG).show()
+        if (!hasBaseInterfaceDetected()) {
+            Toast.makeText(this, "Сначала выполните проверку основного экрана Pixel Battle.", Toast.LENGTH_LONG).show()
             return
         }
         if (!Settings.canDrawOverlays(this)) {
@@ -460,11 +460,14 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun hasBaseInterfaceDetected(): Boolean =
+        getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+
     private fun isInterfaceProfileReady(): Boolean =
         getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
             .getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) &&
-            getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
-                .getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false) &&
+            hasBaseInterfaceDetected() &&
             getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
 
@@ -476,11 +479,13 @@ class MainActivity : ComponentActivity() {
         val ready = isInterfaceProfileReady()
         interfaceStatus.text = when {
             ready -> "Интерфейс определён: экран, безопасная область и сетка палитры 4×4 сохранены."
-            base -> "Основной экран найден. Откройте палитру Pixel Battle и проверьте сетку 4×4."
+            base -> "Основной экран найден. Ручная настройка доступна; откройте палитру и проверьте сетку 4×4."
             else -> "Интерфейс ещё не проверен. Сначала будет проверен экран, затем открытая палитра."
         }
         interfaceStatus.setTextColor(if (ready) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
-        if (::manualLayoutButton.isInitialized) manualLayoutButton.isEnabled = ready
+        if (::manualLayoutButton.isInitialized) {
+            manualLayoutButton.isEnabled = base
+        }
         if (::overlayButton.isInitialized) {
             overlayButton.isEnabled = ready && savedTemplate != null && pixelArt != null
         }
