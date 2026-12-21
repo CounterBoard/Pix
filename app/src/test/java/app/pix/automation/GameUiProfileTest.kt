@@ -38,6 +38,14 @@ class GameUiProfileTest {
     }
 
     @Test
+    fun detectsPlaceButtonBodyIndependentlyFromItsRedLeftEdge() {
+        assertTrue(GameUiProfile.hasPlaceButtonBodyCoverage(8, 3))
+        assertTrue(GameUiProfile.hasPlaceButtonBodyCoverage(6, 2))
+        assertFalse(GameUiProfile.hasPlaceButtonBodyCoverage(5, 3))
+        assertFalse(GameUiProfile.hasPlaceButtonBodyCoverage(8, 1))
+    }
+
+    @Test
     fun mapsAllPaletteColorsToTheSuppliedFourByFourGrid() {
         assertEquals(SwatchPosition(1, 0), app.pix.model.PaletteGrid.position("#EF4444"))
         assertEquals(SwatchPosition(3, 0), app.pix.model.PaletteGrid.position("#EC4899"))
