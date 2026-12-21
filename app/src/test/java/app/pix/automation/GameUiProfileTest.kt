@@ -114,6 +114,44 @@ class GameUiProfileTest {
     }
 
     @Test
+    fun findsOnlineBadgeAndUsesItsBottomAsCanvasTopOnDifferentWidths() {
+        val first = detectOnlineBadge(
+            width = 709, height = 1536, headerY = 282,
+            left = 530, right = 685, top = 307, bottom = 363
+        )
+        assertNotNull(first)
+        assertTrue(first!!.left in 526..532)
+        assertTrue(first.rightExclusive in 684..691)
+        assertTrue(first.top in 304..310)
+        assertTrue(first.bottomExclusive in 365..371)
+
+        val second = detectOnlineBadge(
+            width = 694, height = 1536, headerY = 287,
+            left = 519, right = 671, top = 312, bottom = 366
+        )
+        assertNotNull(second)
+        assertTrue(second!!.left in 515..521)
+        assertTrue(second.rightExclusive in 670..677)
+        assertTrue(second.top in 309..315)
+        assertTrue(second.bottomExclusive in 368..374)
+    }
+
+    @Test
+    fun doesNotAcceptAnUnframedOnlineCounter() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        val pixels = IntArray(size.width * size.height) { 0xFF070710.toInt() }
+        val found = GameUiProfile.detectOnlineCounterRect(
+            size,
+            headerDividerY = 282,
+            readRow = { y, destination ->
+                System.arraycopy(pixels, y * size.width, destination, 0, size.width)
+            },
+            readPixel = { x, y -> pixels[y * size.width + x] }
+        )
+        assertEquals(null, found)
+    }
+
+    @Test
     fun rejectsInvalidOrInconsistentSeparatorGeometry() {
         val size = GameUiProfile.ScreenSize(709, 1536)
         assertEquals(
@@ -233,4 +271,31 @@ class GameUiProfileTest {
         assertFalse(GameUiProfile.hasPlaceButtonBodyCoverage(5, 3))
         assertFalse(GameUiProfile.hasPlaceButtonBodyCoverage(8, 1))
     }
+    private fun detectOnlineBadge(
+        width: Int,
+        height: Int,
+        headerY: Int,
+        left: Int,
+        right: Int,
+        top: Int,
+        bottom: Int
+    ): GameUiProfile.ScreenRect? {
+        val pixels = IntArray(width * height) { 0xFF070710.toInt() }
+        for (y in top..bottom) {
+            for (x in left..right) {
+                val onBorder = x == left || x == right || y == top || y == bottom
+                if (onBorder) pixels[y * width + x] = 0xFFFFFFFF.toInt()
+            }
+        }
+        val size = GameUiProfile.ScreenSize(width, height)
+        return GameUiProfile.detectOnlineCounterRect(
+            size,
+            headerY,
+            readRow = { y, destination ->
+                System.arraycopy(pixels, y * width, destination, 0, width)
+            },
+            readPixel = { x, y -> pixels[y * width + x] }
+        )
+    }
+
 }
