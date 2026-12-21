@@ -326,13 +326,13 @@ class TemplateOverlayService : Service() {
         editorMode = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val savedProfile = InterfaceLayoutProfile.readBase(preferences)
-        val profile = savedProfile ?: InterfaceLayoutProfile.manualDefaults(
-            GameUiProfile.ScreenSize(
-                resources.displayMetrics.widthPixels.coerceAtLeast(1),
-                resources.displayMetrics.heightPixels.coerceAtLeast(1)
-            )
+        val currentSize = GameUiProfile.ScreenSize(
+            resources.displayMetrics.widthPixels.coerceAtLeast(1),
+            resources.displayMetrics.heightPixels.coerceAtLeast(1)
         )
+        val storedProfile = InterfaceLayoutProfile.readBase(preferences)
+        val savedProfile = storedProfile?.takeIf { it.isCompatibleWith(currentSize) }
+        val profile = savedProfile ?: InterfaceLayoutProfile.manualDefaults(currentSize)
         editorNeedsBaseSave = savedProfile == null
         editorProfile = profile
 
@@ -478,6 +478,8 @@ class TemplateOverlayService : Service() {
             text = when {
                 preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) ->
                     "Экран и палитра проверены. Вы можете перемещать и масштабировать выбранные контуры."
+                editorNeedsBaseSave && storedProfile != null ->
+                    "Сохранённая разметка относится к экрану с другим соотношением сторон. Проверьте текущие контуры, расставьте элементы и сохраните новую разметку."
                 editorNeedsBaseSave ->
                     "Автоопределение не обязательно: вручную расставьте три границы поля, кнопки «Цвет» и «Поставить», затем сохраните основную разметку."
                 else ->

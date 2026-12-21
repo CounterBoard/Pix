@@ -1,8 +1,7 @@
 package app.pix.automation
 
 import android.content.SharedPreferences
-import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.abs
 
 /**
  * Persisted Pixel Battle interface geometry. Values are fractions of the
@@ -20,6 +19,22 @@ data class InterfaceLayoutProfile(
     val placeRedProbe: NormalizedRect,
     val paletteGrid: NormalizedRect
 ) {
+    /**
+     * Saved normalized coordinates are reusable only while the game viewport
+     * keeps approximately the same shape. A different orientation or a
+     * substantially wider/narrower display needs a fresh manual setup; blindly
+     * stretching the old profile would move taps onto unrelated controls.
+     */
+    fun isCompatibleWith(size: GameUiProfile.ScreenSize): Boolean {
+        if (referenceWidth <= 0 || referenceHeight <= 0 ||
+            size.width <= 0 || size.height <= 0
+        ) return false
+        if ((referenceWidth > referenceHeight) != (size.width > size.height)) return false
+        val referenceAspect = referenceWidth.toDouble() / referenceHeight
+        val currentAspect = size.width.toDouble() / size.height
+        return abs(currentAspect - referenceAspect) / referenceAspect <= MAX_ASPECT_RATIO_DRIFT
+    }
+
     fun rect(target: Target, size: GameUiProfile.ScreenSize): GameUiProfile.ScreenRect {
         val normalized = when (target) {
             Target.TOP_BOUNDARY -> NormalizedRect(0f, canvasTop - LINE_HALF_THICKNESS,
@@ -164,6 +179,7 @@ data class InterfaceLayoutProfile(
         private const val LINE_HALF_THICKNESS = 0.003f
         private const val MIN_SCALE_STEP = 0.75f
         private const val MAX_SCALE_STEP = 1.35f
+        private const val MAX_ASPECT_RATIO_DRIFT = 0.10
 
         internal fun fromDetected(
             size: GameUiProfile.ScreenSize,

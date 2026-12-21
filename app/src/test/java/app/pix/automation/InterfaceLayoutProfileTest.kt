@@ -35,6 +35,18 @@ class InterfaceLayoutProfileTest {
     }
 
     @Test
+    fun profileRemainsCompatibleAcrossResolutionChangesWithTheSameAspectRatio() {
+        assertTrue(profile().isCompatibleWith(GameUiProfile.ScreenSize(1080, 2340)))
+        assertTrue(profile().isCompatibleWith(GameUiProfile.ScreenSize(1440, 3120)))
+    }
+
+    @Test
+    fun profileIsRejectedForLandscapeOrSubstantiallyDifferentAspectRatio() {
+        assertTrue(!profile().isCompatibleWith(GameUiProfile.ScreenSize(1536, 709)))
+        assertTrue(!profile().isCompatibleWith(GameUiProfile.ScreenSize(1200, 1920)))
+    }
+
+    @Test
     fun mapsNormalizedButtonAndPaletteRectanglesToAnotherResolution() {
         val rect = profile().rect(
             InterfaceLayoutProfile.Target.PLACE_BUTTON,
