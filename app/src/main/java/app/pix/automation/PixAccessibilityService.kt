@@ -969,7 +969,7 @@ class PixAccessibilityService : AccessibilityService() {
                 paletteStillOpen -> {
                     tap(GameUiProfile.paletteClose(size)) {
                         handler.postDelayed({
-                            verifyPlaceAndTap(size, retryAttempt = 0)
+                            verifyPlaceAndTap(size, retryAttempt = retryAttempt + 1)
                         }, UI_SETTLE_MS)
                     }
                 }
