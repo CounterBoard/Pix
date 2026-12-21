@@ -316,10 +316,14 @@ object GameUiProfile {
         return ScreenRect(left, top, right - left + 1, bottom - top + 1)
     }
 
-    private fun isBrightPixel(pixel: Int): Boolean =
-        Color.red(pixel) >= LINE_BRIGHTNESS &&
-            Color.green(pixel) >= LINE_BRIGHTNESS &&
-            Color.blue(pixel) >= LINE_BRIGHTNESS
+    private fun isBrightPixel(pixel: Int): Boolean {
+        val red = (pixel ushr 16) and 0xFF
+        val green = (pixel ushr 8) and 0xFF
+        val blue = pixel and 0xFF
+        return red >= LINE_BRIGHTNESS &&
+            green >= LINE_BRIGHTNESS &&
+            blue >= LINE_BRIGHTNESS
+    }
 
     private fun findHorizontalLines(bitmap: Bitmap): List<HorizontalLine> {
         val width = bitmap.width
