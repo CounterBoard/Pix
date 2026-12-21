@@ -82,6 +82,40 @@ class BoardGridRefinerTest {
     }
 
     @Test
+    fun refinesCellBoundariesFromColorTransitionsWhenGreyGridIsAbsent() {
+        val image = canvasGrid(
+            width = 400,
+            height = 350,
+            left = 50.4,
+            bottom = 300.0,
+            cellWidth = 8.2,
+            cellHeight = 7.1,
+            columns = 30,
+            rows = 27,
+            drawGreyGrid = false
+        )
+        val initial = BoardScaleCalibrator.Alignment(
+            cellWidth = 8.0,
+            cellHeight = 7.3,
+            leftGridLine = 51.2,
+            bottomGridLine = 299.2,
+            horizontalConfidence = 0.8,
+            verticalConfidence = 0.8
+        )
+
+        val refinement = BoardGridRefiner.refine(
+            image.width, image.height, image.pixels,
+            BoardScaleCalibrator.Bounds(0, 0, image.width, image.height),
+            initial, columns = 30, rows = 27
+        )
+
+        assertNotNull("Expected colour boundaries to refine X geometry", refinement.horizontal)
+        assertNotNull("Expected colour boundaries to refine Y geometry", refinement.vertical)
+        assertEquals(8.2, refinement.horizontal!!.pitch, 0.3)
+        assertEquals(7.1, refinement.vertical!!.pitch, 0.3)
+    }
+
+    @Test
     fun leavesMarkerGeometryUnchangedWhenCanvasHasNoRepeatedEdges() {
         val width = 360
         val height = 320
@@ -120,7 +154,8 @@ class BoardGridRefinerTest {
         cellWidth: Double,
         cellHeight: Double,
         columns: Int,
-        rows: Int
+        rows: Int,
+        drawGreyGrid: Boolean = true
     ): SyntheticImage {
         val pixels = IntArray(width * height) { 0xFF070710.toInt() }
         val palette = intArrayOf(
@@ -156,8 +191,9 @@ class BoardGridRefinerTest {
 
         // Draw neutral grid strokes over all cells. Each stroke is independent
         // of the palette color underneath it, as on a canvas with grey lines.
-        val grid = 0xFF888888.toInt()
-        for (column in 0..columns) {
+        if (drawGreyGrid) {
+            val grid = 0xFF888888.toInt()
+            for (column in 0..columns) {
             val x = floor(left + column * cellWidth).toInt()
             if (x in 0 until width) {
                 for (y in topEdge..bottomEdge) {
@@ -165,11 +201,12 @@ class BoardGridRefinerTest {
                 }
             }
         }
-        for (row in 0..rows) {
-            val y = floor(top + row * cellHeight).toInt()
-            if (y in 0 until height) {
-                for (x in leftEdge..rightEdge) {
-                    if (x in 0 until width) pixels[y * width + x] = grid
+            for (row in 0..rows) {
+                val y = floor(top + row * cellHeight).toInt()
+                if (y in 0 until height) {
+                    for (x in leftEdge..rightEdge) {
+                        if (x in 0 until width) pixels[y * width + x] = grid
+                    }
                 }
             }
         }
