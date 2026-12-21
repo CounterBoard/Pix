@@ -1602,9 +1602,12 @@ class PixAccessibilityService : AccessibilityService() {
         running = false
         paused = false
         interfaceScanInProgress = true
+        val preferences = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        val previousProfile = InterfaceLayoutProfile.readBase(preferences)
         GameUiProfile.resetDetectedInterface()
-        getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE).edit()
-            .putBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+        // Keep the persisted profile intact while the automatic scan runs.
+        // It is restored only if automatic recognition fails.
+        preferences.edit()
             .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
             .putBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)
             .apply()
@@ -1615,11 +1618,14 @@ class PixAccessibilityService : AccessibilityService() {
         captureWithGuideHidden { screen ->
             try {
                 val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+                // Evaluate automatic recognition without using the saved manual
+                // geometry as evidence; it is only a fallback after this check.
                 val paletteAlreadyOpen = GameUiProfile.paletteOpen(screen)
                 val layout = if (paletteAlreadyOpen) null else GameUiProfile.detectLayout(screen)
                 val colorButtonFound = !paletteAlreadyOpen && GameUiProfile.colorButtonVisible(screen)
                 val placeButtonFound = GameUiProfile.placeButtonVisible(screen)
                 if (layout == null || !colorButtonFound || !placeButtonFound) {
+                    GameUiProfile.setManualProfile(previousProfile)
                     val details = GameUiProfile.diagnostics(screen)
                     finishInterfaceScan(
                         if (paletteAlreadyOpen) {
@@ -1639,12 +1645,13 @@ class PixAccessibilityService : AccessibilityService() {
                 )
                 GameUiProfile.setManualProfile(null)
                 finishInterfaceScan(
-                    "Основной экран найден. Верхняя граница взята по нижнему краю окна «Онлайн». " +
+                    "Основной экран найден автоматически. Верхняя граница взята по нижнему краю окна «Онлайн». " +
                         "Теперь откройте палитру Pixel Battle и нажмите «Проверить палитру».",
                     true,
                     "base"
                 )
             } catch (error: Exception) {
+                GameUiProfile.setManualProfile(previousProfile)
                 finishInterfaceScan(
                     "Ошибка определения основного экрана: ${error.message ?: error.javaClass.simpleName}",
                     false,

@@ -82,6 +82,15 @@ data class InterfaceLayoutProfile(
 
     fun save(preferences: SharedPreferences) {
         val safe = validated()
+        val previousPalette = NormalizedRect(
+            preferences.getFloat("${KEY_PALETTE_GRID}_l", Float.NaN),
+            preferences.getFloat("${KEY_PALETTE_GRID}_t", Float.NaN),
+            preferences.getFloat("${KEY_PALETTE_GRID}_r", Float.NaN),
+            preferences.getFloat("${KEY_PALETTE_GRID}_b", Float.NaN)
+        )
+        val paletteChanged = previousPalette != safe.paletteGrid
+        val baseDetected = preferences.getBoolean(KEY_BASE_DETECTED, false)
+        val paletteDetected = preferences.getBoolean(KEY_PALETTE_DETECTED, false) && !paletteChanged
         preferences.edit()
             .putInt(KEY_REFERENCE_WIDTH, safe.referenceWidth)
             .putInt(KEY_REFERENCE_HEIGHT, safe.referenceHeight)
@@ -92,11 +101,8 @@ data class InterfaceLayoutProfile(
             .putRect(KEY_PLACE_BUTTON, safe.placeButton)
             .putRect(KEY_PLACE_RED_PROBE, safe.placeRedProbe)
             .putRect(KEY_PALETTE_GRID, safe.paletteGrid)
-            .putBoolean(
-                KEY_PROFILE_READY,
-                preferences.getBoolean(KEY_BASE_DETECTED, false) &&
-                    preferences.getBoolean(KEY_PALETTE_DETECTED, false)
-            )
+            .putBoolean(KEY_PALETTE_DETECTED, paletteDetected)
+            .putBoolean(KEY_PROFILE_READY, baseDetected && paletteDetected)
             .apply()
     }
 
@@ -111,7 +117,7 @@ data class InterfaceLayoutProfile(
             .putRect(KEY_COLOR_BUTTON, safe.colorButton)
             .putRect(KEY_PLACE_BUTTON, safe.placeButton)
             .putRect(KEY_PLACE_RED_PROBE, safe.placeRedProbe)
-            .putRect(KEY_PALETTE_GRID, NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f))
+            .putRect(KEY_PALETTE_GRID, safe.paletteGrid)
             .putBoolean(KEY_BASE_DETECTED, true)
             .putBoolean(KEY_PALETTE_DETECTED, false)
             .putBoolean(KEY_PROFILE_READY, false)
@@ -207,6 +213,32 @@ data class InterfaceLayoutProfile(
                 place,
                 red,
                 grid
+            ).validated()
+        }
+
+        /**
+         * Approximate starting geometry for a user who must position every
+         * interface anchor manually because automatic detection failed.
+         * These are editor handles only; they are not trusted until saved.
+         */
+        fun manualDefaults(size: GameUiProfile.ScreenSize): InterfaceLayoutProfile {
+            require(size.width > 0 && size.height > 0)
+            val place = NormalizedRect(0.69f, 0.82f, 0.985f, 0.88f)
+            return InterfaceLayoutProfile(
+                referenceWidth = size.width,
+                referenceHeight = size.height,
+                canvasLeft = 0.13f,
+                canvasTop = 0.24f,
+                canvasBottom = 0.80f,
+                colorButton = NormalizedRect(0.02f, 0.82f, 0.19f, 0.88f),
+                placeButton = place,
+                placeRedProbe = NormalizedRect(
+                    place.left + 0.012f,
+                    (place.top + place.bottom) / 2f - 0.006f,
+                    place.left + 0.040f,
+                    (place.top + place.bottom) / 2f + 0.006f
+                ),
+                paletteGrid = NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
             ).validated()
         }
 

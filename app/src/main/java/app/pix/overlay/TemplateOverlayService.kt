@@ -66,6 +66,8 @@ class TemplateOverlayService : Service() {
     private var paletteScanButton: TextView? = null
     private var editorView: InterfaceEditorView? = null
     private var editorProfile: InterfaceLayoutProfile? = null
+    private var editorNeedsBaseSave = false
+    private var saveBaseButton: TextView? = null
     private var editorTargetSpinner: Spinner? = null
     private var editorTarget = InterfaceLayoutProfile.Target.TOP_BOUNDARY
     private var editorCollapseButton: TextView? = null
@@ -324,12 +326,14 @@ class TemplateOverlayService : Service() {
         editorMode = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val profile = InterfaceLayoutProfile.readBase(preferences)
-        if (profile == null) {
-            Toast.makeText(this, "Сначала определите основной экран Pixel Battle.", Toast.LENGTH_LONG).show()
-            stopSelf()
-            return
-        }
+        val savedProfile = InterfaceLayoutProfile.readBase(preferences)
+        val profile = savedProfile ?: InterfaceLayoutProfile.manualDefaults(
+            GameUiProfile.ScreenSize(
+                resources.displayMetrics.widthPixels.coerceAtLeast(1),
+                resources.displayMetrics.heightPixels.coerceAtLeast(1)
+            )
+        )
+        editorNeedsBaseSave = savedProfile == null
         editorProfile = profile
 
         val overlay = InterfaceEditorView(this, profile, editorTarget) { updated, selected, persist ->
@@ -439,6 +443,27 @@ class TemplateOverlayService : Service() {
         }, compactButtonParams())
         rows.addView(actions)
 
+        saveBaseButton = control(
+            "Сохранить основную разметку",
+            "Подтвердить вручную расставленные границы и кнопки, чтобы перейти к проверке палитры"
+        ).apply {
+            visibility = if (editorNeedsBaseSave) View.VISIBLE else View.GONE
+            setOnClickListener {
+                val current = editorProfile ?: return@setOnClickListener
+                current.saveBaseOnly(preferences)
+                GameUiProfile.setManualProfile(current)
+                editorNeedsBaseSave = false
+                visibility = View.GONE
+                paletteScanButton?.isEnabled = true
+                paletteScanButton?.alpha = 1f
+                setupStatus?.text =
+                    "Ручная основная разметка сохранена. Откройте палитру и выполните проверку 4×4."
+            }
+        }
+        rows.addView(saveBaseButton, LinearLayout.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, dp(36)
+        ).apply { topMargin = dp(4) })
+
         val baseReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
         paletteScanButton = control("Проверить открытую палитру", "Повторно распознать 16 прямоугольников палитры").apply {
             isEnabled = baseReady
@@ -450,10 +475,13 @@ class TemplateOverlayService : Service() {
         ).apply { topMargin = dp(4) })
 
         setupStatus = TextView(this).apply {
-            text = if (preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)) {
-                "Экран и палитра проверены. Вы можете перемещать и масштабировать выбранные контуры."
-            } else {
-                "Основной экран найден. При необходимости поправьте границы, кнопки и общую сетку 4×4. Затем откройте палитру и нажмите «Проверить открытую палитру»."
+            text = when {
+                preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) ->
+                    "Экран и палитра проверены. Вы можете перемещать и масштабировать выбранные контуры."
+                editorNeedsBaseSave ->
+                    "Автоопределение не обязательно: вручную расставьте три границы поля, кнопки «Цвет» и «Поставить», затем сохраните основную разметку."
+                else ->
+                    "Основной экран найден. При необходимости поправьте границы, кнопки и общую сетку 4×4. Затем откройте палитру и нажмите «Проверить открытую палитру»."
             }
             textSize = 11f
             setTextColor(0xFFCBD5E1.toInt())
@@ -518,8 +546,13 @@ class TemplateOverlayService : Service() {
         setupStatus?.setTextColor(if (success) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (stage == "base") {
-            paletteScanButton?.isEnabled = success
-            paletteScanButton?.alpha = if (success) 1f else 0.42f
+            if (success) {
+                editorNeedsBaseSave = false
+                saveBaseButton?.visibility = View.GONE
+            }
+            paletteScanButton?.isEnabled = success ||
+                preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+            paletteScanButton?.alpha = if (paletteScanButton?.isEnabled == true) 1f else 0.42f
             if (success && editorMode) {
                 InterfaceLayoutProfile.readBase(preferences)?.let { refreshed ->
                     editorProfile = refreshed
