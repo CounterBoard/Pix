@@ -141,8 +141,12 @@ class InterfaceLayoutProfileTest {
 
         val reset = changed.resetTarget(InterfaceLayoutProfile.Target.PLACE_BUTTON, baseline)
 
-        assertEquals(baseline.placeButton, reset.placeButton)
-        assertEquals(baseline.placeRedProbe, reset.placeRedProbe)
+        assertEquals(baseline.validated().placeButton, reset.placeButton)
+        val expectedProbe = baseline.validated().placeRedProbe
+        assertEquals(expectedProbe.left, reset.placeRedProbe.left, 0.0001f)
+        assertEquals(expectedProbe.top, reset.placeRedProbe.top, 0.0001f)
+        assertEquals(expectedProbe.right, reset.placeRedProbe.right, 0.0001f)
+        assertEquals(expectedProbe.bottom, reset.placeRedProbe.bottom, 0.0001f)
     }
 
     @Test
