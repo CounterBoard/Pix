@@ -273,6 +273,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
+    /**
+     * Read image bounds before allocating the full bitmap. Reject huge imports
+     * early, then preserve an additional memory reserve for the rest of Pix.
+     */
+    private fun decodeSourceImage(file: File): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        require(width > 0 && height > 0) { "Не удалось определить размеры изображения" }
+
+        val pixels = width.toLong() * height.toLong()
+        require(pixels <= MAX_SOURCE_IMAGE_PIXELS) {
+            "Изображение слишком большое: \${width} × \${height} px. Уменьшите его размер."
+        }
+
+        val runtime = Runtime.getRuntime()
+        val usedHeap = runtime.totalMemory() - runtime.freeMemory()
+        val availableHeap = (runtime.maxMemory() - usedHeap).coerceAtLeast(0L)
+        val estimatedDecodeBytes = pixels * 4L + IMAGE_MEMORY_RESERVE_BYTES
+        require(estimatedDecodeBytes <= availableHeap) {
+            "Для загрузки изображения не хватает свободной памяти. Уменьшите его размер и повторите."
+        }
+        return BitmapFactory.decodeFile(file.absolutePath)
+    }
+
     private fun loadImage(uri: Uri) {
         val temporary = File(cacheDir, "selected-image-import.tmp")
         try {
@@ -280,7 +307,7 @@ class MainActivity : ComponentActivity() {
                 FileOutputStream(temporary).use { output -> input.copyTo(output) }
             } ?: error("Не удалось открыть выбранное изображение")
 
-            val bitmap = BitmapFactory.decodeFile(temporary.absolutePath)
+            val bitmap = decodeSourceImage(temporary)
                 ?: error("Не удалось прочитать изображение")
             val destination = File(filesDir, SOURCE_IMAGE_FILE_NAME)
             if (destination.exists() && !destination.delete()) {
@@ -325,7 +352,7 @@ class MainActivity : ComponentActivity() {
 
         val sourceFile = File(filesDir, SOURCE_IMAGE_FILE_NAME)
         val restoredSource = if (sourceFile.isFile) {
-            BitmapFactory.decodeFile(sourceFile.absolutePath)
+            runCatching { decodeSourceImage(sourceFile) }.getOrNull()
         } else null
 
         sourceBitmap = restoredSource
@@ -613,6 +640,8 @@ class MainActivity : ComponentActivity() {
         private const val KEY_TEMPLATE_GRID_HEIGHT = "template_grid_height"
         private const val KEY_TEMPLATE_FINGERPRINT = "template_fingerprint"
         private const val DEFAULT_GRID_WIDTH = 64
+        private const val MAX_SOURCE_IMAGE_PIXELS = 50_000_000L
+        private const val IMAGE_MEMORY_RESERVE_BYTES = 16L * 1024L * 1024L
         private const val SOURCE_IMAGE_FILE_NAME = "selected-source-image"
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
         private const val DRAW_ORDER_FILE_NAME = "pixel-template.order"
