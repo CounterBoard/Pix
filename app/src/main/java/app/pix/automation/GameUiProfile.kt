@@ -100,7 +100,8 @@ object GameUiProfile {
             ScreenSize(width, height),
             header.y,
             bottomLines[bottomLines.lastIndex - 1].y,
-            bottomLines.last().y
+            bottomLines.last().y,
+            findCoordinateHudRect(bitmap, bottomLines[bottomLines.lastIndex - 1].y)
         )
     }
 
@@ -109,7 +110,8 @@ object GameUiProfile {
         size: ScreenSize,
         headerDividerY: Int,
         actionBarTopY: Int,
-        navigationTopY: Int
+        navigationTopY: Int,
+        detectedHudRect: ScreenRect? = null
     ): ScreenLayout? {
         val width = size.width
         val height = size.height
@@ -133,13 +135,19 @@ object GameUiProfile {
             .roundToInt().coerceIn(hudTop + 1, height - 1)
         val hudLeft = (width * HUD_LEFT_FRACTION).roundToInt()
         val hudRight = (width * HUD_RIGHT_FRACTION).roundToInt()
+        val fallbackHud = ScreenRect(
+            hudLeft, hudTop, (hudRight - hudLeft).coerceAtLeast(1),
+            (hudBottom - hudTop).coerceAtLeast(1)
+        )
+        val hud = detectedHudRect?.takeIf {
+            it.left >= 0 && it.top >= 0 && it.width > 0 && it.height > 0 &&
+                it.rightExclusive <= width && it.bottomExclusive <= height &&
+                it.left < boardRectRight(width) && it.bottomExclusive <= actionBarTopY
+        } ?: fallbackHud
         return ScreenLayout(
             size = size,
             boardRect = ScreenRect(left, top, right - left + 1, bottom - top + 1),
-            coordinateHudRect = ScreenRect(
-                hudLeft, hudTop, (hudRight - hudLeft).coerceAtLeast(1),
-                (hudBottom - hudTop).coerceAtLeast(1)
-            ),
+            coordinateHudRect = hud,
             headerDividerY = headerDividerY,
             actionBarTopY = actionBarTopY,
             navigationTopY = navigationTopY
@@ -189,6 +197,120 @@ object GameUiProfile {
                 coverage = 1.0
             )
         }
+    }
+
+    /**
+     * Locates the lower-left coordinate HUD by its two long horizontal border
+     * strokes. Its width changes with the player-name text, so a fixed-width
+     * exclusion would unnecessarily block a large part of the canvas.
+     */
+    private fun findCoordinateHudRect(bitmap: Bitmap, actionBarTopY: Int): ScreenRect? {
+        val width = bitmap.width
+        val height = bitmap.height
+        val minX = (width * HUD_SCAN_LEFT_FRACTION).roundToInt()
+        val maxX = (width * HUD_SCAN_RIGHT_FRACTION).roundToInt()
+        val yStart = (actionBarTopY - height * HUD_SCAN_TOP_OFFSET).roundToInt()
+            .coerceAtLeast(0)
+        val yEnd = (actionBarTopY - height * HUD_SCAN_BOTTOM_OFFSET).roundToInt()
+            .coerceAtMost(actionBarTopY - 1)
+
+        data class Segment(val y: Int, val left: Int, val right: Int) {
+            val width: Int get() = right - left + 1
+        }
+
+        val raw = mutableListOf<Segment>()
+        for (y in yStart..yEnd) {
+            var runStart = -1
+            var bestStart = -1
+            var bestEnd = -1
+            for (x in minX..maxX) {
+                val pixel = bitmap.getPixel(x, y)
+                val bright = Color.red(pixel) >= LINE_BRIGHTNESS &&
+                    Color.green(pixel) >= LINE_BRIGHTNESS &&
+                    Color.blue(pixel) >= LINE_BRIGHTNESS
+                if (bright) {
+                    if (runStart < 0) runStart = x
+                } else if (runStart >= 0) {
+                    if (bestStart < 0 || x - runStart > bestEnd - bestStart + 1) {
+                        bestStart = runStart
+                        bestEnd = x - 1
+                    }
+                    runStart = -1
+                }
+            }
+            if (runStart >= 0 &&
+                (bestStart < 0 || maxX + 1 - runStart > bestEnd - bestStart + 1)
+            ) {
+                bestStart = runStart
+                bestEnd = maxX
+            }
+            if (bestStart >= 0 && bestEnd - bestStart + 1 >= width * HUD_MIN_LINE_WIDTH_FRACTION) {
+                raw += Segment(y, bestStart, bestEnd)
+            }
+        }
+        if (raw.size < 2) return null
+
+        val groups = mutableListOf<MutableList<Segment>>()
+        for (segment in raw) {
+            val last = groups.lastOrNull()
+            val previous = last?.lastOrNull()
+            if (previous == null || segment.y - previous.y > HUD_LINE_GROUP_GAP ||
+                abs(segment.left - previous.left) > HUD_EDGE_TOLERANCE ||
+                abs(segment.right - previous.right) > HUD_EDGE_TOLERANCE
+            ) {
+                groups += mutableListOf(segment)
+            } else {
+                last += segment
+            }
+        }
+        val lines = groups.map { group ->
+            Segment(
+                group.map { it.y }.average().roundToInt(),
+                group.map { it.left }.average().roundToInt(),
+                group.map { it.right }.average().roundToInt()
+            )
+        }
+
+        var bestPair: Pair<Segment, Segment>? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        val expectedHeight = height * HUD_EXPECTED_HEIGHT_FRACTION
+        for (topLine in lines) {
+            if (topLine.y !in
+                (actionBarTopY - height * HUD_TOP_OFFSET_FRACTION).toInt()..
+                (actionBarTopY - height * HUD_MID_OFFSET_FRACTION).toInt()
+            ) continue
+            for (bottomLine in lines) {
+                if (bottomLine.y <= topLine.y) continue
+                if (bottomLine.y !in
+                    (actionBarTopY - height * HUD_MID_OFFSET_FRACTION).toInt()..
+                    (actionBarTopY - height * HUD_BOTTOM_OFFSET_FRACTION).toInt()
+                ) continue
+                val verticalGap = bottomLine.y - topLine.y
+                if (verticalGap !in (height * HUD_MIN_HEIGHT_FRACTION).toInt()..
+                    (height * HUD_MAX_HEIGHT_FRACTION).toInt()
+                ) continue
+                val edgeDifference = abs(topLine.left - bottomLine.left) +
+                    abs(topLine.right - bottomLine.right)
+                if (edgeDifference > width * HUD_EDGE_PAIR_TOLERANCE_FRACTION) continue
+                val score = (topLine.width + bottomLine.width) / 2.0 -
+                    edgeDifference * HUD_EDGE_PENALTY -
+                    abs(verticalGap - expectedHeight) * HUD_HEIGHT_PENALTY
+                if (score > bestScore) {
+                    bestScore = score
+                    bestPair = topLine to bottomLine
+                }
+            }
+        }
+
+        val pair = bestPair ?: return null
+        val padX = HUD_RECT_PADDING_X
+        val padY = HUD_RECT_PADDING_Y
+        val left = (minOf(pair.first.left, pair.second.left) - padX).coerceAtLeast(0)
+        val right = (maxOf(pair.first.right, pair.second.right) + padX)
+            .coerceAtMost(width - 1)
+        val top = (pair.first.y - padY).coerceAtLeast(0)
+        val bottom = (pair.second.y + padY).coerceAtMost(height - 1)
+        return ScreenRect(left, top, right - left + 1, bottom - top + 1)
     }
 
     fun currentLayout(size: ScreenSize): ScreenLayout =
@@ -520,13 +642,14 @@ object GameUiProfile {
 
     fun diagnostics(bitmap: Bitmap): String {
         if (bitmap.width <= 0 || bitmap.height <= 0) return "Кадр пустой"
-        val layout = layoutFor(bitmap)
         val size = ScreenSize(bitmap.width, bitmap.height)
+        val layout = layoutFor(bitmap)
+        val hasDetectedLayout = observedLayout?.size == size
         val placeY = layout?.actionBarCenterY?.roundToInt() ?: -1
         val sampleX = (bitmap.width * .712f).roundToInt().coerceIn(0, bitmap.width - 1)
         val sampleY = placeY.coerceIn(0, bitmap.height - 1)
         val place = bitmap.getPixel(sampleX, sampleY)
-        return "Кадр ${bitmap.width}×${bitmap.height}; адаптивная разметка=${layout != null}; " +
+        return "Кадр ${bitmap.width}×${bitmap.height}; границы интерфейса найдены=${hasDetectedLayout}; " +
             "линии=${layout?.headerDividerY}/${layout?.actionBarTopY}/${layout?.navigationTopY}; " +
             "кнопка «Поставить» RGB(${Color.red(place)},${Color.green(place)},${Color.blue(place)}); " +
             "палитра=${paletteOpen(bitmap)}; размер=${size.width}×${size.height}"
@@ -575,7 +698,25 @@ object GameUiProfile {
     private const val HUD_LEFT_FRACTION = 0.02f
     private const val HUD_RIGHT_FRACTION = 0.78f
     private const val HUD_TOP_OFFSET_FRACTION = 0.053f
+    private const val HUD_MID_OFFSET_FRACTION = 0.035f
     private const val HUD_BOTTOM_OFFSET_FRACTION = 0.015f
+    private const val HUD_SCAN_LEFT_FRACTION = 0.01f
+    private const val HUD_SCAN_RIGHT_FRACTION = 0.90f
+    private const val HUD_SCAN_TOP_OFFSET = 0.08f
+    private const val HUD_SCAN_BOTTOM_OFFSET = 0.005f
+    private const val HUD_SCAN_TOP_OFFSET = 0.08f
+    private const val HUD_MID_OFFSET_FRACTION = 0.035f
+    private const val HUD_MIN_LINE_WIDTH_FRACTION = 0.30f
+    private const val HUD_MIN_HEIGHT_FRACTION = 0.025f
+    private const val HUD_MAX_HEIGHT_FRACTION = 0.06f
+    private const val HUD_EXPECTED_HEIGHT_FRACTION = 0.036f
+    private const val HUD_EDGE_TOLERANCE = 5
+    private const val HUD_EDGE_PAIR_TOLERANCE_FRACTION = 0.025f
+    private const val HUD_LINE_GROUP_GAP = 3
+    private const val HUD_EDGE_PENALTY = 6.0
+    private const val HUD_HEIGHT_PENALTY = 1.0
+    private const val HUD_RECT_PADDING_X = 4
+    private const val HUD_RECT_PADDING_Y = 3
     private const val INITIAL_GUIDE_INSET_FRACTION = 0.08f
 
     private const val COLOR_BUTTON_X_FRACTION = 0.14f
