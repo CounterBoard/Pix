@@ -168,4 +168,18 @@ class InterfaceLayoutProfileTest {
         )
         assertTrue(left.canvasLeft in 0.06f..0.30f)
     }
+
+    @Test
+    fun resettingCanvasBoundaryDoesNotResetOtherTargets() {
+        val baseline = profile()
+        val changed = baseline
+            .adjusted(InterfaceLayoutProfile.Target.TOP_BOUNDARY, moveY = 0.03f)
+            .adjusted(InterfaceLayoutProfile.Target.COLOR_BUTTON, moveX = 0.02f)
+
+        val reset = changed.resetTarget(InterfaceLayoutProfile.Target.TOP_BOUNDARY, baseline)
+
+        assertEquals(baseline.canvasTop, reset.canvasTop, 0.0001f)
+        assertEquals(changed.colorButton, reset.colorButton)
+        assertEquals(changed.placeButton, reset.placeButton)
+    }
 }
