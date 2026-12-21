@@ -33,19 +33,21 @@ No live screen preview or manual two-point calibration screen is part of the wor
 - Pix uses Delta E 76 in CIELAB (D65) to select the closest of the 16 game colors.
 - Each logical image cell is averaged from the source image before palette matching. The logical grid is enlarged with nearest-neighbour scaling so no interpolated off-palette colors are introduced.
 
-## Screenshot-derived Pixel Battle UI profile
+## Adaptive Pixel Battle UI detection
 
-The tap map is based on the supplied 709×1536 screenshots:
+Pix no longer assumes that the 709×1536 reference screenshot describes every phone's vertical layout. Each fresh accessibility screenshot is inspected for three high-coverage horizontal separators:
 
-- ЦВЕТ button: reference tap point (111, 1294); its stable white upper border is sampled across x=20..130 at y=1257 (17 points). This replaces the outdated x=30..190 span, which crossed into blank space and failed on the current mini-app UI.
-- Palette close X: (646, 1037).
-- ПОСТАВИТЬ: (591, 1294).
-- Palette: exact 4×4 swatch arrangement in PaletteGrid.rows; swatch centers are mapped from the screenshot.
-- Board tap area: only the central play area, reference bounds x=90..708, y=366..1233, excluding the lower-left coordinate / zoom HUD at x=22..338, y=1154..1212.
+- the divider below the mini-app header;
+- the top edge of the bottom action bar;
+- the top edge of the app's bottom navigation tabs.
 
-The left-side tools, upper mini-app header, online counter, lower-left x/y/zoom HUD, bottom controls/navigation, and Android navigation region are excluded from board taps. Pix checks that the ЦВЕТ and red ПОСТАВИТЬ controls are visible before proceeding, verifies the expected 4×4 palette before choosing a swatch, and pauses rather than guessing when the screenshot does not match the profile.
+The canvas search/tap rectangle is calculated between these detected boundaries. Its left edge starts beyond the vertical tool buttons; its upper edge excludes the online counter and header controls; its lower edge stops before the action bar. The coordinate / zoom HUD is excluded as a separate lower-left rectangle relative to the action-bar edge. The floating Pix controls are excluded independently using their current on-screen bounds.
 
-All screenshot coordinates are scaled from the reference image to the captured display dimensions. A layout change in the mini-app intentionally stops automation until the profile is updated.
+The bottom action bar controls are positioned relative to its detected bounds. The stable white frame of the ЦВЕТ button is checked near the left side, while the tap point is placed on its palette glyph. The ПОСТАВИТЬ button body is checked over a wide region independently of its active red state. Red readiness samples are placed on the expected left edge of that button, scaled to the current screen width.
+
+When the palette opens, Pix searches for the known 4×4 arrangement of palette colors. It derives the swatch row spacing from the current screenshot and taps the detected center for the requested color. The close-X position is calculated from the detected first swatch row and row pitch. Pix verifies the palette grid before selecting a color; it does not tap a guessed swatch when that grid is not found.
+
+The most recently valid screen layout is retained while the palette dims the underlying interface. A different screenshot size invalidates that cached layout until the new separators are detected. If the interface cannot be confidently located, Pix pauses rather than attempting a coordinate-based tap.
 
 ## Automation
 
