@@ -73,6 +73,7 @@ class PixAccessibilityService : AccessibilityService() {
     private var screenshotInFlight = false
     private var adaptiveAlignmentCandidate: BoardScaleCalibrator.Alignment? = null
     private var adaptiveAlignmentAgreement = 0
+    private var alignmentRollback: AlignmentGeometry? = null
 
     private val commandReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -439,9 +440,11 @@ class PixAccessibilityService : AccessibilityService() {
     private fun calibrationIgnoredAreas(
         size: GameUiProfile.ScreenSize,
         search: GameUiProfile.ScreenRect,
-        prefs: android.content.SharedPreferences
+        prefs: android.content.SharedPreferences,
+        additionalIgnoredAreas: List<BoardScaleCalibrator.Bounds> = emptyList()
     ): List<BoardScaleCalibrator.Bounds> {
         val absolute = mutableListOf<BoardScaleCalibrator.Bounds>()
+        absolute += additionalIgnoredAreas
         val hud = GameUiProfile.coordinateHudRect(size)
         absolute += BoardScaleCalibrator.Bounds(hud.left, hud.top, hud.width, hud.height)
 
@@ -505,12 +508,90 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
 
+        // Apply provisionally, then verify the visible guide against independent
+        // canvas evidence outside the guide rectangle. The result is not final yet.
+        alignmentRollback = AlignmentGeometry(guideX, guideY, guideWidth, guideHeight)
         guideX = left
         guideY = top
         guideWidth = width
         guideHeight = height
         sendAlignmentToOverlay(left, top, width, height)
+        publishAutomationStatus(
+            "Предварительное совмещение применено. Проверяю шаблон по второму снимку " +
+                "с видимым наложением; без подтверждения обеих осей результат не приму."
+        )
 
+        captureWithGuideVisible { validationScreen ->
+            if (!running || paused || !alignmentInProgress) {
+                validationScreen.recycle()
+                return@captureWithGuideVisible
+            }
+            val validationSize = GameUiProfile.ScreenSize(
+                validationScreen.width, validationScreen.height
+            )
+            val validationSearch = GameUiProfile.calibrationSearchRect(validationSize)
+            if (validationSize != GameUiProfile.ScreenSize(
+                    search.left + search.width, search.top + search.height
+                ) || !isValidSearchArea(validationSearch, validationSize)
+            ) {
+                validationScreen.recycle()
+                failAutomaticAlignment("Контрольный снимок имеет другие размеры или область поля. Калибровка отменена.")
+                return@captureWithGuideVisible
+            }
+
+            val guideArea = BoardScaleCalibrator.Bounds(
+                guideX, guideY, guideWidth, guideHeight
+            )
+            val validationPixels = copySearchArea(validationScreen, validationSearch)
+            val validationIgnored = calibrationIgnoredAreas(
+                validationSize, validationSearch, prefs,
+                additionalIgnoredAreas = listOf(guideArea)
+            )
+            val localInitial = alignment.copy(
+                leftGridLine = alignment.leftGridLine - validationSearch.left,
+                bottomGridLine = alignment.bottomGridLine - validationSearch.top
+            )
+            val localRefinement = BoardGridRefiner.refine(
+                validationSearch.width,
+                validationSearch.height,
+                validationPixels,
+                BoardScaleCalibrator.Bounds(
+                    0, 0, validationSearch.width, validationSearch.height
+                ),
+                localInitial,
+                gridWidth,
+                gridHeight,
+                validationIgnored
+            )
+            val observed = offsetGridRefinement(
+                localRefinement, validationSearch.left, validationSearch.top
+            )
+            validationScreen.recycle()
+
+            val verdict = BoardAlignmentValidator.validate(alignment, observed)
+            if (!verdict.accepted) {
+                failAutomaticAlignment(
+                    "Контрольная проверка не подтвердила точное совмещение: ${verdict.reason} " +
+                        "Шаблон возвращён к прежнему положению. Проверьте маркер и видимые участки сетки, затем повторите."
+                )
+                return@captureWithGuideVisible
+            }
+
+            alignmentRollback = null
+            completeAutomaticAlignment(
+                alignment, gridXRefined, gridYRefined,
+                "Контрольный снимок с видимым шаблоном подтвердил обе оси: " +
+                    "ошибка шага X/Y ${String.format(java.util.Locale.US, "%.2f/%.2f", verdict.horizontalPitchError, verdict.verticalPitchError)} px."
+            )
+        }
+    }
+
+    private fun completeAutomaticAlignment(
+        alignment: BoardScaleCalibrator.Alignment,
+        gridXRefined: Boolean,
+        gridYRefined: Boolean,
+        validationDetails: String
+    ) {
         running = false
         paused = false
         alignmentInProgress = false
@@ -522,19 +603,18 @@ class PixAccessibilityService : AccessibilityService() {
             append(String.format(java.util.Locale.US, "%.2f × %.2f px", alignment.cellWidth, alignment.cellHeight))
             append(". Точность маркера X/Y ")
             append("${(alignment.horizontalConfidence * 100).roundToInt()}% / ")
-            append("${(alignment.verticalConfidence * 100).roundToInt()}%.")
+            append("${(alignment.verticalConfidence * 100).roundToInt()}%. ")
+            append(validationDetails)
             val gridAxes = mutableListOf<String>()
             if (gridXRefined) gridAxes += "X"
             if (gridYRefined) gridAxes += "Y"
             if (gridAxes.isNotEmpty()) {
-                append(" Сетка полотна уточнила оси ")
+                append(" Первичная сетка уточнила оси ")
                 append(gridAxes.joinToString("/"))
                 append(".")
-            } else {
-                append(" Видимая сетка не дала достаточного сигнала; оставлена геометрия маркера.")
             }
         }
-        toast("Шаблон автоматически совмещён. $gridDetails")
+        toast("Калибровка прошла строгую проверку. $gridDetails")
 
         if (startAfterAlignment) {
             startAfterAlignment = false
@@ -545,6 +625,16 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     private fun failAutomaticAlignment(message: String) {
+        alignmentRollback?.let { previous ->
+            guideX = previous.x
+            guideY = previous.y
+            guideWidth = previous.width
+            guideHeight = previous.height
+            if (previous.width > 0 && previous.height > 0) {
+                sendAlignmentToOverlay(previous.x, previous.y, previous.width, previous.height)
+            }
+        }
+        alignmentRollback = null
         running = false
         paused = false
         alignmentInProgress = false
@@ -553,6 +643,23 @@ class PixAccessibilityService : AccessibilityService() {
         automationDrawing = false
         if (guardMode) guardMode = false
         toast(message)
+    }
+
+    private fun captureWithGuideVisible(callback: (Bitmap) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) {
+            failAutomaticAlignment("Для контрольного снимка требуется Android 11 или новее.")
+            return
+        }
+        // Force the guide out of its collapsed/hidden state so this is genuinely
+        // a post-placement frame, not another marker-only screenshot.
+        sendBroadcast(
+            Intent(TemplateOverlayService.ACTION_EXPAND_GUIDE_FOR_VALIDATION)
+                .setPackage(packageName)
+        )
+        handler.postDelayed({
+            if (!isScreenshotFlowActive() || paused || !alignmentInProgress) return@postDelayed
+            requestScreenshotWithRetry(callback, 0)
+        }, GUIDE_VISIBLE_SETTLE_MS)
     }
 
     private fun sendAlignmentToOverlay(x: Int, y: Int, width: Int, height: Int) {
@@ -1655,6 +1762,8 @@ class PixAccessibilityService : AccessibilityService() {
     private fun handleScreenshotFailure(message: String) {
         if (interfaceScanInProgress) {
             finishInterfaceScan(message, false)
+        } else if (alignmentInProgress) {
+            failAutomaticAlignment(message + " Итоговая калибровка не принята.")
         } else {
             pauseDrawing(message)
         }
@@ -2175,6 +2284,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
         private const val DRAW_ORDER_FILE_NAME = "pixel-template.order"
         private const val GUIDE_HIDE_DELAY_MS = 80L
+        private const val GUIDE_VISIBLE_SETTLE_MS = 260L
         private const val UI_SETTLE_MS = 180L
         private const val TAP_DURATION_MS = 65L
         private const val PLACE_BUTTON_VERIFY_DELAY_MS = 180L
@@ -2201,6 +2311,13 @@ class PixAccessibilityService : AccessibilityService() {
         private const val LIVE_ALIGNMENT_ORIGIN_RELATIVE_TOLERANCE = 0.10
         private const val LIVE_ALIGNMENT_LAYOUT_SETTLE_MS = 300L
     }
+
+    private data class AlignmentGeometry(
+        val x: Int,
+        val y: Int,
+        val width: Int,
+        val height: Int
+    )
 
     private enum class CellPhase(val value: Int) {
         CHECK_CELL(0),
