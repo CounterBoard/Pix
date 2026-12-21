@@ -153,7 +153,31 @@ object GameUiProfile {
         return hasColorButtonBorderCoverage(white, COLOR_BUTTON_BORDER_SAMPLES)
     }
 
-    fun placeButtonVisible(bitmap: Bitmap): Boolean = placeButtonRedVisible(bitmap)
+    /**
+     * Detect the button body independently of its active red state. Pixel Battle
+     * can temporarily contract the red fill from the left after spending a stored
+     * pixel, so left-edge readiness samples must never be used as a visibility test.
+     */
+    fun placeButtonVisible(bitmap: Bitmap): Boolean {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return false
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val xPositions = floatArrayOf(515f, 535f, 555f, 575f, 595f, 615f, 635f, 655f)
+        val yPositions = floatArrayOf(1278f, 1294f, 1310f)
+        var bodySamples = 0
+        var rowsWithBody = 0
+        for (y in yPositions) {
+            var rowSamples = 0
+            for (x in xPositions) {
+                val color = sample(bitmap, point(x, y, size)) ?: continue
+                if (colorDistance(color, RgbSample(7, 7, 16)) >= BUTTON_BODY_BACKGROUND_DISTANCE) {
+                    bodySamples++
+                    rowSamples++
+                }
+            }
+            if (rowSamples >= MIN_BUTTON_BODY_SAMPLES_PER_ROW) rowsWithBody++
+        }
+        return hasPlaceButtonBodyCoverage(bodySamples, rowsWithBody)
+    }
 
     /** True when the active red #E50914 fill is still present in the button's left edge. */
     fun placeButtonReady(bitmap: Bitmap): Boolean = placeButtonRedVisible(bitmap)
@@ -234,6 +258,9 @@ object GameUiProfile {
     internal fun hasPlaceButtonRedCoverage(redSamples: Int, sampleCount: Int): Boolean =
         sampleCount > 0 && redSamples >= 2 && redSamples <= sampleCount
 
+    internal fun hasPlaceButtonBodyCoverage(bodySamples: Int, rowsWithBody: Int): Boolean =
+        bodySamples >= MIN_BUTTON_BODY_SAMPLES && rowsWithBody >= MIN_BUTTON_BODY_ROWS
+
     private fun point(x: Float, y: Float, size: ScreenSize) =
         ScreenPoint(scaleX(x, size), scaleY(y, size))
 
@@ -273,4 +300,8 @@ object GameUiProfile {
     private const val SWATCH_COLOR_TOLERANCE = 48.0
     private const val MIN_SWATCH_MATCHES = 12
     private const val BUTTON_BORDER_COVERAGE = 0.75
+    private const val BUTTON_BODY_BACKGROUND_DISTANCE = 32.0
+    private const val MIN_BUTTON_BODY_SAMPLES_PER_ROW = 2
+    private const val MIN_BUTTON_BODY_SAMPLES = 6
+    private const val MIN_BUTTON_BODY_ROWS = 2
 }
