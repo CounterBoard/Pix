@@ -1012,6 +1012,7 @@ object GameUiProfile {
     private const val SWATCH_SAMPLE_RADIUS = 0
     private const val SWATCH_COLOR_TOLERANCE = 62.0
     private const val MIN_SWATCH_MATCHES = 14
+    private const val MIN_MANUAL_SWATCH_MATCHES = 15
     private const val ROW_STEP_PREFERENCE = 2.0
     private const val FIRST_ROW_PREFERENCE = 0.25
 
