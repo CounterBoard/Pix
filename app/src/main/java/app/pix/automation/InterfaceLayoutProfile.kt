@@ -210,6 +210,32 @@ data class InterfaceLayoutProfile(
             ).validated()
         }
 
+        /**
+         * Approximate starting geometry for a user who must position every
+         * interface anchor manually because automatic detection failed.
+         * These are editor handles only; they are not trusted until saved.
+         */
+        fun manualDefaults(size: GameUiProfile.ScreenSize): InterfaceLayoutProfile {
+            require(size.width > 0 && size.height > 0)
+            val place = NormalizedRect(0.69f, 0.82f, 0.985f, 0.88f)
+            return InterfaceLayoutProfile(
+                referenceWidth = size.width,
+                referenceHeight = size.height,
+                canvasLeft = 0.13f,
+                canvasTop = 0.24f,
+                canvasBottom = 0.80f,
+                colorButton = NormalizedRect(0.02f, 0.82f, 0.19f, 0.88f),
+                placeButton = place,
+                placeRedProbe = NormalizedRect(
+                    place.left + 0.012f,
+                    (place.top + place.bottom) / 2f - 0.006f,
+                    place.left + 0.040f,
+                    (place.top + place.bottom) / 2f + 0.006f
+                ),
+                paletteGrid = NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
+            ).validated()
+        }
+
         fun read(preferences: SharedPreferences): InterfaceLayoutProfile? {
             if (!preferences.getBoolean(KEY_PROFILE_READY, false)) return null
             val width = preferences.getInt(KEY_REFERENCE_WIDTH, 0)

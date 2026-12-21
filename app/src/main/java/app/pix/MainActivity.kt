@@ -190,7 +190,7 @@ class MainActivity : ComponentActivity() {
         root.addView(interfaceSetupButton)
 
         interfaceStatus = TextView(this).apply {
-            text = "Интерфейс ещё не проверен. Для допуска шаблона нужно распознать экран и открытую палитру."
+            text = "Интерфейс ещё не проверен. Если автоопределение не сработает, доступна ручная расстановка элементов."
             textSize = 13f
             setTextColor(0xFFFACC15.toInt())
         }
@@ -198,7 +198,7 @@ class MainActivity : ComponentActivity() {
 
         manualLayoutButton = actionButton("Ручная настройка интерфейса") {
             startManualLayoutEditor()
-        }.apply { isEnabled = false }
+        }.apply { isEnabled = true }
         root.addView(manualLayoutButton, marginParams(top = 8))
 
         root.addView(sectionTitle("4. Плавающий шаблон"), marginParams(top = 20))
@@ -446,10 +446,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startManualLayoutEditor() {
-        if (!hasBaseInterfaceDetected()) {
-            Toast.makeText(this, "Сначала выполните проверку основного экрана Pixel Battle.", Toast.LENGTH_LONG).show()
-            return
-        }
         if (!Settings.canDrawOverlays(this)) {
             requestOverlayPermission()
             return
@@ -479,12 +475,12 @@ class MainActivity : ComponentActivity() {
         val ready = isInterfaceProfileReady()
         interfaceStatus.text = when {
             ready -> "Интерфейс определён: экран, безопасная область и сетка палитры 4×4 сохранены."
-            base -> "Основной экран найден. Ручная настройка доступна; откройте палитру и проверьте сетку 4×4."
-            else -> "Интерфейс ещё не проверен. Сначала будет проверен экран, затем открытая палитра."
+            base -> "Основной экран найден. Можно поправить разметку вручную или проверить сетку 4×4."
+            else -> "Автоопределение ещё не подтвердило экран. Можно открыть ручную настройку и расставить элементы самостоятельно."
         }
         interfaceStatus.setTextColor(if (ready) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
         if (::manualLayoutButton.isInitialized) {
-            manualLayoutButton.isEnabled = base
+            manualLayoutButton.isEnabled = true
         }
         if (::overlayButton.isInitialized) {
             overlayButton.isEnabled = ready && savedTemplate != null && pixelArt != null

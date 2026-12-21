@@ -20,6 +20,21 @@ class InterfaceLayoutProfileTest {
     )
 
     @Test
+    fun manualFallbackProfileIsCreatedForTheCurrentScreenAndHasEditableGeometry() {
+        val size = GameUiProfile.ScreenSize(1080, 2400)
+        val profile = InterfaceLayoutProfile.manualDefaults(size)
+
+        assertEquals(1080, profile.referenceWidth)
+        assertEquals(2400, profile.referenceHeight)
+        assertEquals(0.13f, profile.canvasLeft, 0.0001f)
+        assertEquals(0.24f, profile.canvasTop, 0.0001f)
+        assertEquals(0.80f, profile.canvasBottom, 0.0001f)
+        assertTrue(profile.rect(
+            InterfaceLayoutProfile.Target.PLACE_BUTTON, size
+        ).rightExclusive <= size.width)
+    }
+
+    @Test
     fun mapsNormalizedButtonAndPaletteRectanglesToAnotherResolution() {
         val rect = profile().rect(
             InterfaceLayoutProfile.Target.PLACE_BUTTON,
