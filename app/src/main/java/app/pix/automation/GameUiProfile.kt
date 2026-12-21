@@ -149,7 +149,7 @@ object GameUiProfile {
     private fun findHorizontalLines(bitmap: Bitmap): List<HorizontalLine> {
         val width = bitmap.width
         val height = bitmap.height
-        val xStep = (width / MAX_LINE_SAMPLES).coerceAtLeast(1)
+        val xStep = (width / MAX_LINE_SAMPLES).coerceAtLeast(2)
         val startY = (height * 0.10f).toInt()
         val endY = (height * 0.99f).toInt()
         val matches = mutableListOf<Int>()
@@ -222,7 +222,16 @@ object GameUiProfile {
         size: ScreenSize
     ): ScreenRect {
         require(imageWidth > 0 && imageHeight > 0)
-        val board = currentLayout(size).boardRect
+        return initialGuideRect(imageWidth, imageHeight, currentLayout(size))
+    }
+
+    internal fun initialGuideRect(
+        imageWidth: Int,
+        imageHeight: Int,
+        layout: ScreenLayout
+    ): ScreenRect {
+        require(imageWidth > 0 && imageHeight > 0)
+        val board = layout.boardRect
         val insetX = (board.width * INITIAL_GUIDE_INSET_FRACTION).roundToInt()
         val insetY = (board.height * INITIAL_GUIDE_INSET_FRACTION).roundToInt()
         val safeLeft = board.left + insetX
@@ -252,22 +261,28 @@ object GameUiProfile {
     fun coordinateHudRect(size: ScreenSize): ScreenRect =
         currentLayout(size).coordinateHudRect
 
-    fun colorButton(size: ScreenSize): ScreenPoint {
-        val layout = currentLayout(size)
-        return ScreenPoint(size.width * COLOR_BUTTON_X_FRACTION, layout.actionBarCenterY)
-    }
+    fun colorButton(size: ScreenSize): ScreenPoint =
+        colorButton(size, currentLayout(size))
 
-    fun placeButton(size: ScreenSize): ScreenPoint {
-        val layout = currentLayout(size)
-        return ScreenPoint(size.width * PLACE_BUTTON_X_FRACTION, layout.actionBarCenterY)
-    }
+    internal fun colorButton(size: ScreenSize, layout: ScreenLayout): ScreenPoint =
+        ScreenPoint(size.width * COLOR_BUTTON_X_FRACTION, layout.actionBarCenterY)
+
+    fun placeButton(size: ScreenSize): ScreenPoint =
+        placeButton(size, currentLayout(size))
+
+    internal fun placeButton(size: ScreenSize, layout: ScreenLayout): ScreenPoint =
+        ScreenPoint(size.width * PLACE_BUTTON_X_FRACTION, layout.actionBarCenterY)
 
     fun paletteClose(size: ScreenSize): ScreenPoint {
         val palette = observedPalette?.takeIf { it.size == size }
-        val closeY = palette?.let {
-            it.centers.first().y - it.rowStep * PALETTE_CLOSE_Y_OFFSET
-        } ?: (size.height * FALLBACK_PALETTE_CLOSE_Y_FRACTION)
-        return ScreenPoint(size.width * PALETTE_CLOSE_X_FRACTION, closeY)
+        return if (palette != null) {
+            paletteClosePoint(size, palette.centers.first().y, palette.rowStep)
+        } else {
+            ScreenPoint(
+                size.width * PALETTE_CLOSE_X_FRACTION,
+                size.height * FALLBACK_PALETTE_CLOSE_Y_FRACTION
+            )
+        }
     }
 
     fun swatch(hex: String, size: ScreenSize): ScreenPoint? {
@@ -275,15 +290,17 @@ object GameUiProfile {
         observedPalette?.takeIf { it.size == size }?.center(position.row, position.column)?.let {
             return it
         }
-        val xs = SWATCH_X_FALLBACK
-        val y = size.height * PALETTE_FIRST_ROW_Y_FRACTION +
-            position.row * size.height * PALETTE_ROW_STEP_FRACTION
-        return ScreenPoint(size.width * xs[position.column], y)
+        return paletteGridCenters(
+            size,
+            size.height * PALETTE_FIRST_ROW_Y_FRACTION,
+            size.height * PALETTE_ROW_STEP_FRACTION
+        ).getOrNull(position.row * 4 + position.column)
     }
 
-    fun isSafeBoardTap(point: ScreenPoint, size: ScreenSize): Boolean {
-        if (size.width <= 0 || size.height <= 0) return false
-        val layout = currentLayout(size)
+    fun isSafeBoardTap(point: ScreenPoint, size: ScreenSize): Boolean =
+        isSafeBoardTap(point, currentLayout(size))
+
+    internal fun isSafeBoardTap(point: ScreenPoint, layout: ScreenLayout): Boolean {
         val board = layout.boardRect
         val hud = layout.coordinateHudRect
         val inBoard = point.x >= board.left && point.x < board.rightExclusive &&
@@ -292,6 +309,32 @@ object GameUiProfile {
             point.y >= hud.top && point.y < hud.bottomExclusive
         return inBoard && !inHud
     }
+
+    internal fun paletteGridCenters(
+        size: ScreenSize,
+        firstRowY: Float,
+        rowStep: Float
+    ): List<ScreenPoint> {
+        val centers = ArrayList<ScreenPoint>(16)
+        for (row in 0 until 4) {
+            for (column in 0 until 4) {
+                centers += ScreenPoint(
+                    size.width * SWATCH_X_FALLBACK[column],
+                    firstRowY + row * rowStep
+                )
+            }
+        }
+        return centers
+    }
+
+    internal fun paletteClosePoint(
+        size: ScreenSize,
+        firstRowY: Float,
+        rowStep: Float
+    ): ScreenPoint = ScreenPoint(
+        size.width * PALETTE_CLOSE_X_FRACTION,
+        firstRowY - rowStep * PALETTE_CLOSE_Y_OFFSET
+    )
 
     /**
      * Finds the four-by-four palette by matching the known palette colors at
@@ -306,13 +349,25 @@ object GameUiProfile {
         return grid != null
     }
 
-    private fun detectPaletteGrid(bitmap: Bitmap): PaletteGridLayout? {
-        val width = bitmap.width
-        val height = bitmap.height
+    private fun detectPaletteGrid(bitmap: Bitmap): PaletteGridLayout? =
+        detectPaletteGrid(ScreenSize(bitmap.width, bitmap.height)) { x, y ->
+            if (x !in 0 until bitmap.width || y !in 0 until bitmap.height) {
+                null
+            } else {
+                val pixel = bitmap.getPixel(x, y)
+                RgbSample(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
+            }
+        }
+
+    internal fun detectPaletteGrid(
+        size: ScreenSize,
+        sampleColor: (Int, Int) -> RgbSample?
+    ): PaletteGridLayout? {
+        val width = size.width
+        val height = size.height
         if (width < 240 || height < 480) return null
 
-        val xFractions = SWATCH_X_FALLBACK
-        val xCenters = xFractions.map { width * it }
+        val xCenters = SWATCH_X_FALLBACK.map { width * it }
         val horizontalPitch = (xCenters.last() - xCenters.first()) / 3f
         val minRowStep = (horizontalPitch * PALETTE_MIN_ROW_STEP_RATIO).roundToInt()
         val maxRowStep = (horizontalPitch * PALETTE_MAX_ROW_STEP_RATIO).roundToInt()
@@ -334,7 +389,9 @@ object GameUiProfile {
                         val x = xCenters[column].roundToInt()
                         val y = firstY + row * rowStep
                         val expected = RgbSample.fromHex(PaletteGrid.colorAt(row, column)!!)
-                        val distance = neighborhoodColorDistance(bitmap, x, y, expected)
+                        val distance = neighborhoodColorDistance(
+                            size, x, y, expected, sampleColor
+                        )
                         if (distance <= SWATCH_COLOR_TOLERANCE) matches++
                         totalDistance += distance
                         centers += ScreenPoint(x.toFloat(), y.toFloat())
@@ -347,9 +404,7 @@ object GameUiProfile {
                     abs(firstY - expectedFirstY) * FIRST_ROW_PREFERENCE
                 if (score > bestScore) {
                     bestScore = score
-                    best = PaletteGridLayout(
-                        ScreenSize(width, height), centers, rowStep.toFloat()
-                    )
+                    best = PaletteGridLayout(size, centers, rowStep.toFloat())
                 }
             }
         }
@@ -357,10 +412,11 @@ object GameUiProfile {
     }
 
     private fun neighborhoodColorDistance(
-        bitmap: Bitmap,
+        size: ScreenSize,
         centerX: Int,
         centerY: Int,
-        expected: RgbSample
+        expected: RgbSample,
+        sampleColor: (Int, Int) -> RgbSample?
     ): Double {
         var red = 0.0
         var green = 0.0
@@ -368,14 +424,14 @@ object GameUiProfile {
         var count = 0
         for (dy in -SWATCH_SAMPLE_RADIUS..SWATCH_SAMPLE_RADIUS) {
             val y = centerY + dy
-            if (y !in 0 until bitmap.height) continue
+            if (y !in 0 until size.height) continue
             for (dx in -SWATCH_SAMPLE_RADIUS..SWATCH_SAMPLE_RADIUS) {
                 val x = centerX + dx
-                if (x !in 0 until bitmap.width) continue
-                val pixel = bitmap.getPixel(x, y)
-                red += Color.red(pixel)
-                green += Color.green(pixel)
-                blue += Color.blue(pixel)
+                if (x !in 0 until size.width) continue
+                val sample = sampleColor(x, y) ?: continue
+                red += sample.red
+                green += sample.green
+                blue += sample.blue
                 count++
             }
         }
@@ -389,7 +445,6 @@ object GameUiProfile {
     }
 
     fun colorButtonVisible(bitmap: Bitmap): Boolean {
-        observe(bitmap)
         val layout = layoutFor(bitmap) ?: return false
         val width = bitmap.width
         val y = (layout.actionBarTopY +
@@ -478,12 +533,14 @@ object GameUiProfile {
     }
 
     private fun layoutFor(bitmap: Bitmap): ScreenLayout? {
-        observe(bitmap)
-        return observedLayout?.takeIf {
-            it.size == ScreenSize(bitmap.width, bitmap.height)
-        } ?: runCatching {
-            estimatedLayout(ScreenSize(bitmap.width, bitmap.height))
-        }.getOrNull()
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        observedLayout?.takeIf { it.size == size }?.let { return it }
+        val detected = detectLayout(bitmap)
+        if (detected != null) {
+            observedLayout = detected
+            return detected
+        }
+        return runCatching { estimatedLayout(size) }.getOrNull()
     }
 
     internal fun hasColorButtonBorderCoverage(whiteSamples: Int, sampleCount: Int): Boolean =
@@ -507,7 +564,7 @@ object GameUiProfile {
 
     private val BACKGROUND_COLOR = RgbSample(7, 7, 16)
 
-    private const val MAX_LINE_SAMPLES = 900
+    private const val MAX_LINE_SAMPLES = 350
     private const val LINE_BRIGHTNESS = 205
     private const val FULL_WIDTH_LINE_COVERAGE = 0.90
     private const val LINE_GROUP_GAP = 3
@@ -537,7 +594,7 @@ object GameUiProfile {
     private const val PALETTE_ROW_STEP_FRACTION = 0.0574f
     private const val PALETTE_MIN_ROW_STEP_RATIO = 0.47f
     private const val PALETTE_MAX_ROW_STEP_RATIO = 0.60f
-    private const val SWATCH_SAMPLE_RADIUS = 3
+    private const val SWATCH_SAMPLE_RADIUS = 1
     private const val SWATCH_COLOR_TOLERANCE = 62.0
     private const val MIN_SWATCH_MATCHES = 14
     private const val ROW_STEP_PREFERENCE = 2.0
