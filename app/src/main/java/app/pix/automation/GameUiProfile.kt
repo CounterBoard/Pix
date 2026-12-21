@@ -639,7 +639,10 @@ object GameUiProfile {
      * portion of the screen. A small neighborhood average tolerates scaling,
      * compression, and the dimming applied to the underlying interface.
      */
-    fun paletteOpen(bitmap: Bitmap): Boolean {
+    fun paletteOpen(bitmap: Bitmap): Boolean =
+        detectPaletteForSetup(bitmap) != null
+
+    internal fun detectPaletteForSetup(bitmap: Bitmap): PaletteGridLayout? {
         val profile = manualProfile
         val grid = if (profile != null) {
             detectPaletteGrid(bitmap, profile)
@@ -647,8 +650,11 @@ object GameUiProfile {
             detectPaletteGrid(bitmap)
         }
         observedPalette = grid
-        return grid != null
+        return grid
     }
+
+    fun detectedPaletteGrid(size: ScreenSize): PaletteGridLayout? =
+        observedPalette?.takeIf { it.size == size }
 
     private fun detectPaletteGrid(
         bitmap: Bitmap,
