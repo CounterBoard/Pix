@@ -530,9 +530,11 @@ class PixAccessibilityService : AccessibilityService() {
                 validationScreen.width, validationScreen.height
             )
             val validationSearch = GameUiProfile.calibrationSearchRect(validationSize)
-            if (validationSize != GameUiProfile.ScreenSize(
-                    search.left + search.width, search.top + search.height
-                ) || !isValidSearchArea(validationSearch, validationSize)
+            if (!isValidSearchArea(validationSearch, validationSize) ||
+                validationSearch.left != search.left ||
+                validationSearch.top != search.top ||
+                validationSearch.width != search.width ||
+                validationSearch.height != search.height
             ) {
                 validationScreen.recycle()
                 failAutomaticAlignment("Контрольный снимок имеет другие размеры или область поля. Калибровка отменена.")
@@ -543,8 +545,11 @@ class PixAccessibilityService : AccessibilityService() {
                 guideX, guideY, guideWidth, guideHeight
             )
             val validationPixels = copySearchArea(validationScreen, validationSearch)
+            val validationPrefs = getSharedPreferences(
+                TemplateOverlayService.PREFS_NAME, MODE_PRIVATE
+            )
             val validationIgnored = calibrationIgnoredAreas(
-                validationSize, validationSearch, prefs,
+                validationSize, validationSearch, validationPrefs,
                 additionalIgnoredAreas = listOf(guideArea)
             )
             val localInitial = alignment.copy(
