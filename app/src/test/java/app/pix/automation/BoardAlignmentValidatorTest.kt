@@ -48,7 +48,7 @@ class BoardAlignmentValidatorTest {
             markerIndependentlyConfirmed = true
         )
         assertTrue(result.reason, result.accepted)
-        assertTrue(result.reason.contains("Сетка неразличима"))
+        assertTrue(result.reason.contains("Границы сетки неразличимы"))
     }
 
     @Test
@@ -62,7 +62,7 @@ class BoardAlignmentValidatorTest {
     }
 
     @Test
-    fun rejectsLowConfidenceWhenAnAxisWasObserved() {
+    fun treatsLowConfidenceAxisAsUnavailableInsteadOfRejectingMarkerCalibration() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -71,7 +71,8 @@ class BoardAlignmentValidatorTest {
             ),
             markerIndependentlyConfirmed = true
         )
-        assertFalse(result.accepted)
+        assertTrue(result.reason, result.accepted)
+        assertTrue(result.reason.contains("недостаточно надёжных границ"))
     }
 
     @Test
@@ -101,7 +102,7 @@ class BoardAlignmentValidatorTest {
     }
 
     @Test
-    fun rejectsInsufficientIndependentLineCountWhenAnAxisWasObserved() {
+    fun treatsSparseAxisEvidenceAsUnavailableInsteadOfRejectingMarkerCalibration() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -110,6 +111,7 @@ class BoardAlignmentValidatorTest {
             ),
             markerIndependentlyConfirmed = true
         )
-        assertFalse(result.accepted)
+        assertTrue(result.reason, result.accepted)
+        assertTrue(result.reason.contains("недостаточно надёжных границ"))
     }
 }
