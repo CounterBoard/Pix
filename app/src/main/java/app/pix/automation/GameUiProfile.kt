@@ -815,7 +815,7 @@ object GameUiProfile {
         val width = bitmap.width
         val profile = manualProfile
         val manualRect = profile?.colorButton?.toPixels(ScreenSize(bitmap.width, bitmap.height))
-        val y = (manualRect?.top?.plus(maxOf(1, manualRect.height / 10))
+        val y = (manualRect?.top?.plus(2)
             ?: (layout.actionBarTopY +
                 layout.actionBarHeight * COLOR_BUTTON_BORDER_Y_FRACTION).roundToInt())
             .coerceIn(0, bitmap.height - 1)
