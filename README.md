@@ -33,21 +33,22 @@ No live screen preview or manual two-point calibration screen is part of the wor
 - Pix uses Delta E 76 in CIELAB (D65) to select the closest of the 16 game colors.
 - Each logical image cell is averaged from the source image before palette matching. The logical grid is enlarged with nearest-neighbour scaling so no interpolated off-palette colors are introduced.
 
-## Adaptive Pixel Battle UI detection
+## Interface detection and manual setup
 
-Pix no longer assumes that the 709×1536 reference screenshot describes every phone's vertical layout. Each fresh accessibility screenshot is inspected for three high-coverage horizontal separators:
+Before the floating template can be shown, Pix requires a two-stage interface check:
 
-- the divider below the mini-app header;
-- the top edge of the bottom action bar;
-- the top edge of the app's bottom navigation tabs.
+1. With the Pixel Battle palette closed, Pix detects the main screen. It verifies the full-width horizontal separators, the framed «Онлайн» counter, the «Цвет» control and the «ПОСТАВИТЬ» button.
+2. The user opens the palette. Pix then verifies the complete known 4×4 arrangement of sixteen color swatches and stores the grid geometry. The template button and manual editor become available only after both checks succeed.
 
-The canvas search/tap rectangle is calculated between these detected boundaries. Its left edge starts beyond the vertical tool buttons; its upper edge excludes the online counter and header controls; its lower edge stops before the action bar. The coordinate / zoom HUD is excluded as a separate lower-left rectangle. Pix detects its two long horizontal frame strokes and pairs them to recover the actual left/right/top/bottom bounds; this matters because the HUD expands when a longer player name is displayed. A conservative bar-relative rectangle is used only when the HUD outline cannot be located. The floating Pix controls are excluded independently using their current on-screen bounds.
+The canvas top boundary is placed just below the lower edge of the «Онлайн» counter, not at the separator below the MILTIPUNK header. The bottom boundary is the top edge of the action bar, and the left boundary excludes the vertical tool strip. There is deliberately no manually adjustable right boundary: the canvas extends to the right edge of the detected play area. The changing coordinate / zoom HUD is excluded using its own detected outline; Pix measures its actual width rather than assuming a fixed player-name length. The floating Pix controls are excluded independently using their current on-screen bounds.
 
-The bottom action bar controls are positioned relative to its detected bounds. The stable white frame of the ЦВЕТ button is checked near the left side, while the tap point is placed on its palette glyph. The ПОСТАВИТЬ button body is checked over a wide region independently of its active red state. Red readiness samples are placed on the expected left edge of that button, scaled to the current screen width.
+Button checks use geometry relative to the detected action bar. The stable white frame of «Цвет» is used for screen recognition, and the actual tap point targets the palette glyph. «ПОСТАВИТЬ» body visibility is separate from its active red state; the red probe is a separately stored region.
 
-When the palette opens, Pix searches for the known 4×4 arrangement of palette colors. It derives the swatch row spacing from the current screenshot and taps the detected center for the requested color. The close-X position is calculated from the detected first swatch row and row pitch. Pix verifies the palette grid before selecting a color; it does not tap a guessed swatch when that grid is not found.
+The palette is detected and edited as a single rectangle divided into four rows and four columns. Pix samples the sixteen known colors to verify the grid and computes each swatch's center from the grid rectangle. Moving or resizing the palette grid changes all sixteen target centers together; individual swatches are not edited independently.
 
-The most recently valid screen layout is retained while the palette dims the underlying interface. A different screenshot size invalidates that cached layout until the new separators are detected. If the interface cannot be confidently located, Pix pauses rather than attempting a coordinate-based tap.
+The manual «Настройка интерфейса» editor is available after both automatic checks. It shows draggable overlays for the upper, lower and left canvas boundaries, «Цвет», «ПОСТАВИТЬ», the red readiness probe and the whole 4×4 palette grid. Drag an outline to move it; drag its lower-right handle or use the panel's −/+ controls to resize it. Arrow controls provide fine movement. The panel itself is collapsible and draggable. Geometry is stored as normalized screen fractions, so it scales with the screenshot resolution. Manual edits are saved immediately. The «Повторить авторасстановку» action rechecks the main screen; after it succeeds, the user opens the palette and repeats the palette check.
+
+If the interface cannot be confidently located and no saved manual profile is available, Pix pauses rather than tapping guessed coordinates.
 
 ## Automation
 
