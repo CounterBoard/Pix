@@ -675,7 +675,7 @@ class PixAccessibilityService : AccessibilityService() {
         )
         handler.postDelayed({
             if (!isScreenshotFlowActive() || paused || !alignmentInProgress) return@postDelayed
-            requestScreenshotWithRetry(callback, 0)
+            requestScreenshotWithRetry(callback, 0, observeScreen = false)
         }, GUIDE_VISIBLE_SETTLE_MS)
     }
 
@@ -1815,7 +1815,8 @@ class PixAccessibilityService : AccessibilityService() {
      */
     private fun requestScreenshotWithRetry(
         callback: (Bitmap) -> Unit,
-        retryAttempt: Int
+        retryAttempt: Int,
+        observeScreen: Boolean = true
     ) {
         if (!isScreenshotFlowActive() || paused) {
             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
@@ -1826,7 +1827,7 @@ class PixAccessibilityService : AccessibilityService() {
         // proactively so Pix does not repeatedly trigger error code 3.
         if (screenshotInFlight) {
             handler.postDelayed({
-                requestScreenshotWithRetry(callback, retryAttempt)
+                requestScreenshotWithRetry(callback, retryAttempt, observeScreen)
             }, SCREENSHOT_IN_FLIGHT_RECHECK_MS)
             return
         }
@@ -1838,7 +1839,7 @@ class PixAccessibilityService : AccessibilityService() {
         }
         if (waitForLimit > 0L) {
             handler.postDelayed({
-                requestScreenshotWithRetry(callback, retryAttempt)
+                requestScreenshotWithRetry(callback, retryAttempt, observeScreen)
             }, waitForLimit)
             return
         }
@@ -1881,7 +1882,7 @@ class PixAccessibilityService : AccessibilityService() {
                                         )
                                     }
                                     GameUiProfile.setManualProfile(savedProfile)
-                                    GameUiProfile.observe(captured)
+                                    if (observeScreen) GameUiProfile.observe(captured)
                                     callback(captured)
                                 } catch (error: Exception) {
                                     runCatching { bitmap?.recycle() }
@@ -1900,7 +1901,7 @@ class PixAccessibilityService : AccessibilityService() {
                                     "Следующая попытка через ${retryDelay / 1000.0} с…"
                             )
                             handler.postDelayed({
-                                requestScreenshotWithRetry(callback, retryAttempt + 1)
+                                requestScreenshotWithRetry(callback, retryAttempt + 1, observeScreen)
                             }, retryDelay)
                         } else {
                             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
