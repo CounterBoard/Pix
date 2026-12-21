@@ -1,12 +1,5 @@
 package app.pix.model
 
-import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.sin
-import kotlin.math.sqrt
-
 /**
  * Palette entry stored as an opaque ARGB value. Parsing is implemented locally
  * so perceptual matching is deterministic in both Android and JVM tests.
@@ -18,12 +11,6 @@ private fun parsePaletteHex(hex: String): Int {
     require(value.length == 6) { "Ожидается цвет в формате #RRGGBB" }
     val rgb = value.toLong(16).toInt()
     return (0xFF shl 24) or rgb
-}
-
-/** Perceptual color-distance formula used when mapping source colors to the game palette. */
-enum class PaletteMetric {
-    DELTA_E_76,
-    DELTA_E_2000
 }
 
 object PixelPalette {
@@ -54,18 +41,14 @@ object PixelPalette {
 
     /**
      * Select the perceptually closest available game color in CIELAB (D65).
-     * Delta E 76 remains the default for compatibility; Delta E 2000 is
-     * available when a closer perceptual match is preferred.
+     * Delta E 76 is the single supported matching metric.
      */
-    fun nearest(color: Int, metric: PaletteMetric = PaletteMetric.DELTA_E_76): PaletteColor {
+    fun nearest(color: Int): PaletteColor {
         val target = toLab(color)
         var best = colors.first()
         var bestDistance = Double.POSITIVE_INFINITY
         for ((candidate, candidateLab) in labPalette) {
-            val distance = when (metric) {
-                PaletteMetric.DELTA_E_76 -> deltaE76Squared(target, candidateLab)
-                PaletteMetric.DELTA_E_2000 -> deltaE2000(target, candidateLab)
-            }
+            val distance = deltaE76Squared(target, candidateLab)
             if (distance < bestDistance) {
                 best = candidate
                 bestDistance = distance
@@ -114,77 +97,5 @@ object PixelPalette {
         val da = first.a - second.a
         val db = first.b - second.b
         return dl * dl + da * da + db * db
-    }
-
-    private fun deltaE2000(first: Lab, second: Lab): Double =
-        deltaE2000Lab(first.l, first.a, first.b, second.l, second.a, second.b)
-
-    /** CIEDE2000 reference implementation, exposed internally for numerical tests. */
-    internal fun deltaE2000Lab(
-        l1: Double, a1: Double, b1: Double,
-        l2: Double, a2: Double, b2: Double
-    ): Double {
-        val c1 = sqrt(a1 * a1 + b1 * b1)
-        val c2 = sqrt(a2 * a2 + b2 * b2)
-        val meanC = (c1 + c2) / 2.0
-        val meanC7 = Math.pow(meanC, 7.0)
-        val twentyFive7 = Math.pow(25.0, 7.0)
-        val g = 0.5 * (1.0 - sqrt(meanC7 / (meanC7 + twentyFive7)))
-
-        val a1Prime = (1.0 + g) * a1
-        val a2Prime = (1.0 + g) * a2
-        val c1Prime = sqrt(a1Prime * a1Prime + b1 * b1)
-        val c2Prime = sqrt(a2Prime * a2Prime + b2 * b2)
-        val h1Prime = hueDegrees(b1, a1Prime)
-        val h2Prime = hueDegrees(b2, a2Prime)
-
-        val deltaLPrime = l2 - l1
-        val deltaCPrime = c2Prime - c1Prime
-        val deltaHueDegrees = when {
-            c1Prime * c2Prime == 0.0 -> 0.0
-            abs(h2Prime - h1Prime) <= 180.0 -> h2Prime - h1Prime
-            h2Prime <= h1Prime -> h2Prime - h1Prime + 360.0
-            else -> h2Prime - h1Prime - 360.0
-        }
-        val deltaHPrime = 2.0 * sqrt(c1Prime * c2Prime) *
-            sin(Math.toRadians(deltaHueDegrees / 2.0))
-
-        val meanLPrime = (l1 + l2) / 2.0
-        val meanCPrime = (c1Prime + c2Prime) / 2.0
-        val meanHuePrime = when {
-            c1Prime * c2Prime == 0.0 -> h1Prime + h2Prime
-            abs(h1Prime - h2Prime) <= 180.0 -> (h1Prime + h2Prime) / 2.0
-            h1Prime + h2Prime < 360.0 -> (h1Prime + h2Prime + 360.0) / 2.0
-            else -> (h1Prime + h2Prime - 360.0) / 2.0
-        }
-
-        val t = 1.0 -
-            0.17 * cos(Math.toRadians(meanHuePrime - 30.0)) +
-            0.24 * cos(Math.toRadians(2.0 * meanHuePrime)) +
-            0.32 * cos(Math.toRadians(3.0 * meanHuePrime + 6.0)) -
-            0.20 * cos(Math.toRadians(4.0 * meanHuePrime - 63.0))
-        val deltaTheta = 30.0 * exp(-Math.pow((meanHuePrime - 275.0) / 25.0, 2.0))
-        val meanCPrime7 = Math.pow(meanCPrime, 7.0)
-        val rC = 2.0 * sqrt(meanCPrime7 / (meanCPrime7 + twentyFive7))
-        val lOffset = meanLPrime - 50.0
-        val sL = 1.0 + 0.015 * lOffset * lOffset /
-            sqrt(20.0 + lOffset * lOffset)
-        val sC = 1.0 + 0.045 * meanCPrime
-        val sH = 1.0 + 0.015 * meanCPrime * t
-        val rT = -sin(Math.toRadians(2.0 * deltaTheta)) * rC
-
-        val lTerm = deltaLPrime / sL
-        val cTerm = deltaCPrime / sC
-        val hTerm = deltaHPrime / sH
-        return sqrt(
-            lTerm * lTerm + cTerm * cTerm + hTerm * hTerm +
-                rT * cTerm * hTerm
-        )
-    }
-
-    private fun hueDegrees(blue: Double, red: Double): Double {
-        if (blue == 0.0 && red == 0.0) return 0.0
-        val angle = Math.toDegrees(atan2(blue, red))
-        return if (angle < 0.0) angle + 360.0 else angle
     }
 }
