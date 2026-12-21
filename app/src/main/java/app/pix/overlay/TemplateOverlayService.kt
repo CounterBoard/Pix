@@ -1,6 +1,5 @@
 package app.pix.overlay
 
-import android.app.AlertDialog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -70,7 +69,7 @@ class TemplateOverlayService : Service() {
                     guideTemporarilyHidden = false
                     if (!collapsed) guideView?.visibility = View.VISIBLE
                 }
-                ACTION_APPLY_AUTO_ALIGNMENT -> previewAutoAlignment(intent)
+                ACTION_APPLY_AUTO_ALIGNMENT -> applyAutoAlignment(intent)
                 ACTION_AUTOMATION_STATUS -> {
                     val message = intent.getStringExtra(EXTRA_AUTOMATION_STATUS).orEmpty()
                     automationStatus?.contentDescription = message
@@ -339,73 +338,6 @@ class TemplateOverlayService : Service() {
         return bar
     }
 
-
-    private fun previewAutoAlignment(intent: Intent) {
-        val x = intent.getIntExtra(EXTRA_ALIGNMENT_X, -1)
-        val y = intent.getIntExtra(EXTRA_ALIGNMENT_Y, -1)
-        val width = intent.getIntExtra(EXTRA_ALIGNMENT_WIDTH, 0)
-        val height = intent.getIntExtra(EXTRA_ALIGNMENT_HEIGHT, 0)
-        val cellWidth = intent.getDoubleExtra(EXTRA_ALIGNMENT_CELL_WIDTH, 0.0)
-        val cellHeight = intent.getDoubleExtra(EXTRA_ALIGNMENT_CELL_HEIGHT, 0.0)
-        val confidenceX = intent.getDoubleExtra(EXTRA_ALIGNMENT_CONFIDENCE_X, 0.0)
-        val confidenceY = intent.getDoubleExtra(EXTRA_ALIGNMENT_CONFIDENCE_Y, 0.0)
-
-        if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
-            cellWidth <= 0.0 || cellHeight <= 0.0
-        ) {
-            Toast.makeText(this, "Получены некорректные данные совмещения", Toast.LENGTH_SHORT).show()
-            sendBroadcast(
-                Intent(PixAccessibilityService.ACTION_ALIGNMENT_CANCELLED).setPackage(packageName)
-            )
-            return
-        }
-
-        val message = String.format(
-            java.util.Locale.US,
-            "Опорная точка — нижний левый угол маркера.\nКоординаты: X %d px, Y %d px.\n" +
-                "Размер клетки: %.2f × %.2f px.\nРазмер шаблона: %d × %d px.\n" +
-                "Уверенность распознавания: X %.0f%%, Y %.0f%%.\n\nПрименить это совмещение?",
-            x, y + height, cellWidth, cellHeight, width, height,
-            confidenceX * 100.0, confidenceY * 100.0
-        )
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Проверка совмещения")
-            .setMessage(message)
-            .setNegativeButton("Отмена") { _, _ ->
-                sendBroadcast(
-                    Intent(PixAccessibilityService.ACTION_ALIGNMENT_CANCELLED)
-                        .setPackage(packageName)
-                )
-            }
-            .setPositiveButton("Применить") { _, _ ->
-                if (applyAutoAlignment(intent)) {
-                    sendBroadcast(
-                        Intent(PixAccessibilityService.ACTION_ALIGNMENT_CONFIRMED)
-                            .setPackage(packageName)
-                    )
-                } else {
-                    sendBroadcast(
-                        Intent(PixAccessibilityService.ACTION_ALIGNMENT_CANCELLED)
-                            .setPackage(packageName)
-                    )
-                }
-            }
-            .create()
-        dialog.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
-        dialog.setOnCancelListener {
-            sendBroadcast(
-                Intent(PixAccessibilityService.ACTION_ALIGNMENT_CANCELLED)
-                    .setPackage(packageName)
-            )
-        }
-        runCatching { dialog.show() }.onFailure {
-            sendBroadcast(
-                Intent(PixAccessibilityService.ACTION_ALIGNMENT_CANCELLED)
-                    .setPackage(packageName)
-            )
-            Toast.makeText(this, "Не удалось показать подтверждение совмещения", Toast.LENGTH_LONG).show()
-        }
-    }
 
     private fun applyAutoAlignment(intent: Intent): Boolean {
         val params = guideParams ?: run {
@@ -707,10 +639,6 @@ class TemplateOverlayService : Service() {
         const val EXTRA_ALIGNMENT_Y = "app.pix.overlay.EXTRA_ALIGNMENT_Y"
         const val EXTRA_ALIGNMENT_WIDTH = "app.pix.overlay.EXTRA_ALIGNMENT_WIDTH"
         const val EXTRA_ALIGNMENT_HEIGHT = "app.pix.overlay.EXTRA_ALIGNMENT_HEIGHT"
-        const val EXTRA_ALIGNMENT_CELL_WIDTH = "app.pix.overlay.EXTRA_ALIGNMENT_CELL_WIDTH"
-        const val EXTRA_ALIGNMENT_CELL_HEIGHT = "app.pix.overlay.EXTRA_ALIGNMENT_CELL_HEIGHT"
-        const val EXTRA_ALIGNMENT_CONFIDENCE_X = "app.pix.overlay.EXTRA_ALIGNMENT_CONFIDENCE_X"
-        const val EXTRA_ALIGNMENT_CONFIDENCE_Y = "app.pix.overlay.EXTRA_ALIGNMENT_CONFIDENCE_Y"
         const val EXTRA_AUTOMATION_STATUS = "app.pix.overlay.EXTRA_AUTOMATION_STATUS"
         const val EXTRA_GUARD_ACTIVE = "app.pix.overlay.EXTRA_GUARD_ACTIVE"
         const val EXTRA_AUTOMATION_REQUESTED = "app.pix.overlay.EXTRA_AUTOMATION_REQUESTED"
