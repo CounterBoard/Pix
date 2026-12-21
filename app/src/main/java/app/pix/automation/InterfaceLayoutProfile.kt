@@ -167,7 +167,7 @@ data class InterfaceLayoutProfile(
 
     enum class Target(val label: String) {
         TOP_BOUNDARY("Верхняя граница"),
-        BOTTOM_BOUNDARY("Нижняя граница"),
+        BOTTOM_BOUNDARY("Нижняя граница поля · над координатами"),
         LEFT_BOUNDARY("Левая граница"),
         COLOR_BUTTON("Кнопка «Цвет»"),
         PLACE_BUTTON("Кнопка «Поставить»"),
@@ -263,7 +263,7 @@ data class InterfaceLayoutProfile(
                 referenceHeight = size.height,
                 canvasLeft = 0.13f,
                 canvasTop = 0.24f,
-                canvasBottom = 0.80f,
+                canvasBottom = GameUiProfile.estimatedCanvasBottom(size).toFloat() / size.height,
                 colorButton = NormalizedRect(0.02f, 0.82f, 0.19f, 0.88f),
                 placeButton = place,
                 placeRedProbe = NormalizedRect(

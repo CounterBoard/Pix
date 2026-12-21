@@ -430,11 +430,32 @@ class TemplateOverlayService : Service() {
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         editorRows = rows
         val spinner = Spinner(this).apply {
-            adapter = ArrayAdapter(
+            val labels = InterfaceLayoutProfile.Target.entries.map { it.label }
+            adapter = object : ArrayAdapter<String>(
                 this@TemplateOverlayService,
-                android.R.layout.simple_spinner_dropdown_item,
-                InterfaceLayoutProfile.Target.entries.map { it.label }
-            )
+                android.R.layout.simple_spinner_item,
+                labels
+            ) {
+                private fun styledRow(position: Int, recycled: View?): View {
+                    val row = (recycled as? TextView) ?: TextView(this@TemplateOverlayService)
+                    row.text = getItem(position).orEmpty()
+                    row.textSize = 14f
+                    row.setTextColor(Color.WHITE)
+                    row.gravity = Gravity.CENTER_VERTICAL
+                    row.setPadding(dp(12), dp(7), dp(12), dp(7))
+                    row.background = GradientDrawable().apply {
+                        setColor(0xE61B2035.toInt())
+                        cornerRadius = dp(7).toFloat()
+                    }
+                    return row
+                }
+                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View =
+                    styledRow(position, convertView)
+                override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View =
+                    styledRow(position, convertView)
+            }
+            setBackground(panelBackground())
+            setPadding(dp(4), 0, dp(4), 0)
             setSelection(InterfaceLayoutProfile.Target.entries.indexOf(editorTarget).coerceAtLeast(0))
             onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(
@@ -473,21 +494,9 @@ class TemplateOverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        actions.addView(control("Повторить авторасстановку", "Заново определить основной экран и границы").apply {
-            textSize = 11f
-            setOnClickListener {
-                sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_BASE_INTERFACE)
-                Toast.makeText(
-                    this@TemplateOverlayService,
-                    "Проверка экрана запущена. Закройте палитру; после проверки снова откройте её и выполните шаг 2.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) })
         actions.addView(control("Готово", "Сохранить настройки и закрыть редактор").apply {
             setOnClickListener { stopSelf() }
-        }, compactButtonParams())
-        rows.addView(actions)
+        }, LinearLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, dp(36)))
 
         saveBaseButton = control(
             "Сохранить основную разметку",
@@ -501,56 +510,21 @@ class TemplateOverlayService : Service() {
                 editorCommittedProfile = current
                 editorNeedsBaseSave = false
                 visibility = View.GONE
-                paletteScanButton?.isEnabled = true
-                paletteScanButton?.alpha = 1f
-                setupStatus?.text =
-                    "Ручная основная разметка сохранена. Откройте палитру и выполните проверку 4×4."
+                Toast.makeText(
+                    this@TemplateOverlayService,
+                    "Основная разметка сохранена. Шаблон можно показать; палитру проверьте перед рисованием.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
         rows.addView(saveBaseButton, LinearLayout.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, dp(36)
         ).apply { topMargin = dp(4) })
 
-        val baseReady = savedProfile != null &&
-            preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
-        paletteScanButton = control(
-            "Проверить открытую палитру",
-            "Повторно распознать 16 прямоугольников палитры"
-        ).apply {
-            isEnabled = baseReady
-            alpha = if (baseReady) 1f else 0.42f
-            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_PALETTE) }
-        }
-        rows.addView(paletteScanButton, LinearLayout.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, dp(36)
-        ).apply { topMargin = dp(4) })
-
-        setupStatus = TextView(this).apply {
-            text = when {
-                preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false) ->
-                    "Экран и палитра проверены. Выберите элемент и перемещайте его за контур; размер меняется за угловой маркер."
-                editorNeedsBaseSave && storedProfile != null ->
-                    "Сохранённая разметка относится к экрану с другой формой. Проверьте текущие контуры и сохраните новую разметку."
-                editorNeedsBaseSave ->
-                    "Автоопределение не обязательно: вручную настройте границы поля, кнопки и палитру, затем сохраните основную разметку."
-                else ->
-                    "Выберите элемент в списке. На экране отображается только его контур; остальные касания доступны приложению под редактором."
-            }
-            textSize = 11f
-            setTextColor(0xFFCBD5E1.toInt())
-            setPadding(dp(4), dp(4), dp(4), 0)
-        }
-        rows.addView(setupStatus)
-        rows.addView(TextView(this).apply {
-            text = "Перетаскивайте контур выбранного элемента. Для изменения размера потяните за угловой маркер. Вне контура и панели касания проходят в приложение под ними."
-            textSize = 11f
-            setTextColor(0xFFCBD5E1.toInt())
-            setPadding(dp(4), dp(4), dp(4), 0)
-        })
         panel.addView(rows)
 
         val panelParams = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(280)),
+            min(dp(340), resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(260)),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -727,6 +701,10 @@ class TemplateOverlayService : Service() {
 
         guideBitmap = bitmap
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val savedPreferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val savedLayout = InterfaceLayoutProfile.read(savedPreferences)
+            ?: InterfaceLayoutProfile.readBase(savedPreferences)
+        GameUiProfile.setManualProfile(savedLayout)
         val metrics = resources.displayMetrics
         val initialRect = GameUiProfile.initialGuideRect(
             bitmap.width,
@@ -1255,6 +1233,8 @@ class TemplateOverlayService : Service() {
         private var lastRawX = 0f
         private var lastRawY = 0f
         private var resizing = false
+        private var resizeSignX = 1f
+        private var resizeSignY = 1f
         private var activeGesture = false
 
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1320,12 +1300,16 @@ class TemplateOverlayService : Service() {
                 canvas.drawRect(left, top, right, bottom, fillPaint)
             }
             canvas.drawRect(left, top, right, bottom, borderPaint)
-            val handleSize = dp(14).toFloat()
-            canvas.drawRect(
-                right - handleSize / 2f, bottom - handleSize / 2f,
-                right + handleSize / 2f, bottom + handleSize / 2f,
-                handlePaint
-            )
+            if (selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
+                selectedTarget != InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY &&
+                selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY
+            ) {
+                val handleRadius = dp(9).toFloat()
+                listOf(left to top, right to top, left to bottom, right to bottom).forEach { (x, y) ->
+                    canvas.drawCircle(x, y, handleRadius + dp(2), borderPaint)
+                    canvas.drawCircle(x, y, handleRadius, handlePaint)
+                }
+            }
             canvas.drawText(
                 selectedTarget.label,
                 (left + dp(3)).coerceAtLeast(dp(2).toFloat()),
@@ -1376,11 +1360,26 @@ class TemplateOverlayService : Service() {
                     lastRawX = event.rawX
                     lastRawY = event.rawY
                     val handleRadius = dp(30).toFloat()
-                    resizing = selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
+                    val canResize = selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
                         selectedTarget != InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY &&
-                        selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY &&
-                        event.x >= right - handleRadius &&
-                        event.y >= bottom - handleRadius
+                        selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY
+                    val corners = listOf(
+                        Triple(left, top, -1f to -1f),
+                        Triple(right, top, 1f to -1f),
+                        Triple(left, bottom, -1f to 1f),
+                        Triple(right, bottom, 1f to 1f)
+                    )
+                    val corner = if (canResize) corners.minByOrNull { (x, y, _) ->
+                        kotlin.math.hypot((event.x - x).toDouble(), (event.y - y).toDouble())
+                    } else null
+                    resizing = corner != null && kotlin.math.hypot(
+                        (event.x - corner.first).toDouble(),
+                        (event.y - corner.second).toDouble()
+                    ) <= handleRadius
+                    if (resizing) {
+                        resizeSignX = corner!!.third.first
+                        resizeSignY = corner.third.second
+                    }
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1392,8 +1391,8 @@ class TemplateOverlayService : Service() {
                     if (dx == 0f && dy == 0f) return true
                     val next = if (resizing) {
                         val scaleDelta = (
-                            dx / selected.width.coerceAtLeast(1) +
-                                dy / selected.height.coerceAtLeast(1)
+                            dx * resizeSignX / selected.width.coerceAtLeast(1) +
+                                dy * resizeSignY / selected.height.coerceAtLeast(1)
                             ) / 2f
                         profile.adjusted(
                             selectedTarget,

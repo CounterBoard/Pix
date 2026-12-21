@@ -182,4 +182,10 @@ class InterfaceLayoutProfileTest {
         assertEquals(changed.colorButton, reset.colorButton)
         assertEquals(changed.placeButton, reset.placeButton)
     }
+    @Test
+    fun manualDefaultsPlaceBottomBoundaryAtCoordinateHudTop() {
+        val fallback = InterfaceLayoutProfile.manualDefaults(size)
+        val hudTop = GameUiProfile.estimatedCanvasBottom(size).toFloat() / size.height
+        assertEquals(hudTop, fallback.canvasBottom, 0.0001f)
+    }
 }

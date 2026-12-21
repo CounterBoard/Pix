@@ -1896,9 +1896,11 @@ class PixAccessibilityService : AccessibilityService() {
                                     val savedProfile = if (interfaceScanInProgress) {
                                         null
                                     } else {
-                                        InterfaceLayoutProfile.read(
-                                            getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+                                        val savedPreferences = getSharedPreferences(
+                                            TemplateOverlayService.PREFS_NAME, MODE_PRIVATE
                                         )
+                                        InterfaceLayoutProfile.read(savedPreferences)
+                                            ?: InterfaceLayoutProfile.readBase(savedPreferences)
                                     }
                                     GameUiProfile.setManualProfile(savedProfile)
                                     if (observeScreen) GameUiProfile.observe(captured)

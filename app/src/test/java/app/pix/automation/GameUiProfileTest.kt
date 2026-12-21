@@ -298,4 +298,24 @@ class GameUiProfileTest {
         )
     }
 
+    @Test
+    fun canvasBottomUsesTopEdgeOfDetectedCoordinateAndZoomHud() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        val hud = GameUiProfile.ScreenRect(22, 1155, 510, 59)
+        val layout = GameUiProfile.layoutFromSeparators(
+            size,
+            headerDividerY = 282,
+            actionBarTopY = 1237,
+            navigationTopY = 1346,
+            detectedHudRect = hud
+        )!!
+        assertEquals(hud.top, layout.boardRect.bottomExclusive)
+    }
+
+    @Test
+    fun estimatedCanvasBottomAlsoStopsAtEstimatedHudTop() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        val hud = GameUiProfile.coordinateHudRect(size)
+        assertEquals(hud.top, GameUiProfile.estimatedCanvasBottom(size))
+    }
 }

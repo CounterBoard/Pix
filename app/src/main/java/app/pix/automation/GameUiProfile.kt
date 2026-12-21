@@ -146,8 +146,6 @@ object GameUiProfile {
             ?: (headerDividerY + height * BOARD_TOP_AFTER_HEADER_FRACTION).roundToInt())
             .coerceIn(0, height - 2)
         val right = width - 2
-        val bottom = (actionBarTopY - BOARD_BOTTOM_INSET).coerceIn(top + 1, height - 1)
-        if (right <= left || bottom <= top) return null
 
         val hudTop = (actionBarTopY - height * HUD_TOP_OFFSET_FRACTION)
             .roundToInt().coerceIn(0, height - 2)
@@ -164,6 +162,10 @@ object GameUiProfile {
                 it.rightExclusive <= width && it.bottomExclusive <= height &&
                 it.left < right && it.bottomExclusive <= actionBarTopY
         } ?: fallbackHud
+
+        // The drawable canvas stops at the coordinate / zoom HUD's top edge.
+        val bottom = (hud.top - 1).coerceIn(top + 1, height - 1)
+        if (right <= left || bottom <= top) return null
         return ScreenLayout(
             size = size,
             boardRect = ScreenRect(left, top, right - left + 1, bottom - top + 1),
@@ -510,8 +512,8 @@ object GameUiProfile {
         val navigation = (size.height * FALLBACK_NAVIGATION_TOP_FRACTION).roundToInt()
         val left = (size.width * BOARD_LEFT_FRACTION).roundToInt()
         val top = (header + size.height * BOARD_TOP_AFTER_HEADER_FRACTION).roundToInt()
-        val bottom = action - BOARD_BOTTOM_INSET
         val hudTop = (action - size.height * HUD_TOP_OFFSET_FRACTION).roundToInt()
+        val bottom = hudTop - 1
         val hudBottom = (action - size.height * HUD_BOTTOM_OFFSET_FRACTION).roundToInt()
         val hudLeft = (size.width * HUD_LEFT_FRACTION).roundToInt()
         val hudRight = (size.width * HUD_RIGHT_FRACTION).roundToInt()
@@ -570,6 +572,10 @@ object GameUiProfile {
 
     fun coordinateHudRect(size: ScreenSize): ScreenRect =
         currentLayout(size).coordinateHudRect
+
+    /** Estimated canvas bottom, exclusive, aligned to the coordinate HUD top edge. */
+    internal fun estimatedCanvasBottom(size: ScreenSize): Int =
+        estimatedLayout(size).coordinateHudRect.top.coerceIn(1, size.height - 1)
 
     fun colorButton(size: ScreenSize): ScreenPoint =
         colorButton(size, currentLayout(size))
@@ -972,7 +978,6 @@ object GameUiProfile {
 
     private const val BOARD_LEFT_FRACTION = 0.13f
     private const val BOARD_TOP_AFTER_HEADER_FRACTION = 0.055f
-    private const val BOARD_BOTTOM_INSET = 8
     private const val HUD_LEFT_FRACTION = 0.02f
     private const val HUD_RIGHT_FRACTION = 0.78f
     private const val HUD_TOP_OFFSET_FRACTION = 0.053f
