@@ -22,6 +22,14 @@ class BoardScaleCalibratorTest {
     }
 
     @Test
+    fun toleratesSmallColorShiftInMarkerPixels() {
+        val image = markerImage(8.0, markerColor = 0xFFE8E8FF.toInt())
+        val result = detect(image)
+        assertTrue("Expected a slightly color-shifted L marker, got $result",
+            result is BoardScaleCalibrator.Detection.Found)
+    }
+
+    @Test
     fun detectsFractionalCellPitch() {
         val image = markerImage(5.5)
         val result = detect(image)
@@ -154,6 +162,7 @@ class BoardScaleCalibratorTest {
         originX: Int = 40,
         originY: Int = 40,
         fillOneEmptyCell: Boolean = false,
+        markerColor: Int = 0xFFFFFFFF.toInt(),
         horizontalPitch: Double = pitch,
         verticalPitch: Double = pitch
     ): SyntheticImage {
@@ -180,7 +189,7 @@ class BoardScaleCalibratorTest {
             val right = originX + floor(column * horizontalPitch + cellWidth).toInt()
             val bottom = originY + floor(row * verticalPitch + cellHeight).toInt()
             val selected = darkenBottomLeftCell && column == 0 && row == 4
-            val color = if (selected) 0xFF808080.toInt() else 0xFFFFFFFF.toInt()
+            val color = if (selected) 0xFF808080.toInt() else markerColor
             for (y in top until bottom) {
                 for (x in left until right) {
                     pixels[y * width + x] = color
