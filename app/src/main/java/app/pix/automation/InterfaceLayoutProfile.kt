@@ -155,7 +155,7 @@ data class InterfaceLayoutProfile(
         private const val MIN_SCALE_STEP = 0.75f
         private const val MAX_SCALE_STEP = 1.35f
 
-        fun fromDetected(
+        internal fun fromDetected(
             size: GameUiProfile.ScreenSize,
             layout: GameUiProfile.ScreenLayout,
             palette: GameUiProfile.PaletteGridLayout? = null
