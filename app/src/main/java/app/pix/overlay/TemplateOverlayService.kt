@@ -509,9 +509,9 @@ class TemplateOverlayService : Service() {
         val message = intent.getStringExtra(EXTRA_INTERFACE_STATUS).orEmpty()
         setupStatus?.text = message
         setupStatus?.setTextColor(if (success) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
-        if (stage == "base" && success) {
-            paletteScanButton?.isEnabled = true
-            paletteScanButton?.alpha = 1f
+        if (stage == "base") {
+            paletteScanButton?.isEnabled = success
+            paletteScanButton?.alpha = if (success) 1f else 0.42f
         }
         if (stage == "palette" && success) {
             setupStatus?.text = "$message Вернитесь в приложение Pix: теперь доступна кнопка «Показать шаблон»."
