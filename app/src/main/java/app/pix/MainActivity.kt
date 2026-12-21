@@ -1,6 +1,5 @@
 package app.pix
 
-import android.app.AlertDialog
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
@@ -11,11 +10,8 @@ import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -31,8 +27,6 @@ import androidx.core.view.updatePadding
 import app.pix.automation.PixAccessibilityService
 import app.pix.model.PixelArt
 import app.pix.model.PixelArtProcessor
-import app.pix.model.PaletteDithering
-import app.pix.model.PaletteMetric
 import app.pix.model.PixelDrawOrderStore
 import app.pix.overlay.TemplateOverlayService
 import java.io.File
@@ -42,9 +36,6 @@ class MainActivity : ComponentActivity() {
     private var sourceBitmap: Bitmap? = null
     private var pixelArt: PixelArt? = null
     private var savedTemplate: File? = null
-    private var paletteMetric = PaletteMetric.DELTA_E_76
-    private var paletteDithering = PaletteDithering.NONE
-
     private lateinit var gridWidthInput: EditText
     private lateinit var dimensionsLabel: TextView
     private lateinit var accessibilityStatus: TextView
@@ -60,7 +51,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        restoreColorSettings()
         buildScreen()
         restoreSavedData()
     }
@@ -131,58 +121,6 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(gridWidthInput, marginParams(top = 12))
 
-
-        root.addView(sectionTitle("Метод подбора цвета"), marginParams(top = 14))
-        val metricGroup = RadioGroup(this).apply {
-            orientation = RadioGroup.HORIZONTAL
-        }
-        val delta76 = RadioButton(this).apply {
-            id = View.generateViewId()
-            text = "Delta E 76"
-            setTextColor(0xFFFFFFFF.toInt())
-        }
-        val delta2000 = RadioButton(this).apply {
-            id = View.generateViewId()
-            text = "Delta E 2000"
-            setTextColor(0xFFFFFFFF.toInt())
-        }
-        metricGroup.addView(delta76)
-        metricGroup.addView(delta2000)
-        metricGroup.check(
-            if (paletteMetric == PaletteMetric.DELTA_E_2000) delta2000.id else delta76.id
-        )
-        metricGroup.setOnCheckedChangeListener { _, checkedId ->
-            paletteMetric = if (checkedId == delta2000.id) {
-                PaletteMetric.DELTA_E_2000
-            } else {
-                PaletteMetric.DELTA_E_76
-            }
-            getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE).edit()
-                .putString(KEY_PALETTE_METRIC, paletteMetric.name)
-                .apply()
-        }
-        root.addView(metricGroup, marginParams(top = 4))
-
-        val ditheringCheckBox = CheckBox(this).apply {
-            text = "Дизеринг (мягче передаёт градиенты)"
-            setTextColor(0xFFFFFFFF.toInt())
-            isChecked = paletteDithering == PaletteDithering.FLOYD_STEINBERG
-            setOnCheckedChangeListener { _, checked ->
-                paletteDithering = if (checked) {
-                    PaletteDithering.FLOYD_STEINBERG
-                } else {
-                    PaletteDithering.NONE
-                }
-                getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE).edit()
-                    .putString(KEY_PALETTE_DITHERING, paletteDithering.name)
-                    .apply()
-            }
-        }
-        root.addView(ditheringCheckBox, marginParams(top = 2))
-
-        root.addView(actionButton("Сравнить Delta E 76 и 2000") {
-            showColorMetricComparison()
-        }, marginParams(top = 4, bottom = 4))
 
         dimensionsLabel = TextView(this).apply {
             text = "Выберите изображение. Высота сетки рассчитается автоматически по его пропорциям."
@@ -407,95 +345,6 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun restoreColorSettings() {
-        val settings = getSharedPreferences(SETTINGS_PREFS, MODE_PRIVATE)
-        paletteMetric = runCatching {
-            PaletteMetric.valueOf(
-                settings.getString(KEY_PALETTE_METRIC, PaletteMetric.DELTA_E_76.name)
-                    ?: PaletteMetric.DELTA_E_76.name
-            )
-        }.getOrDefault(PaletteMetric.DELTA_E_76)
-        paletteDithering = runCatching {
-            PaletteDithering.valueOf(
-                settings.getString(KEY_PALETTE_DITHERING, PaletteDithering.NONE.name)
-                    ?: PaletteDithering.NONE.name
-            )
-        }.getOrDefault(PaletteDithering.NONE)
-    }
-
-    private fun showColorMetricComparison() {
-        val source = sourceBitmap ?: run {
-            Toast.makeText(this, "Сначала выберите изображение", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val columns = gridWidthInput.text.toString().toIntOrNull()?.takeIf { it in 1..512 } ?: run {
-            gridWidthInput.error = "Введите число от 1 до 512"
-            return
-        }
-
-        val previews = mutableListOf<Bitmap>()
-        try {
-            previews += PixelArtProcessor.createLogicalPreview(
-                source, columns, PaletteMetric.DELTA_E_76, paletteDithering
-            )
-            previews += PixelArtProcessor.createLogicalPreview(
-                source, columns, PaletteMetric.DELTA_E_2000, paletteDithering
-            )
-        } catch (error: Exception) {
-            previews.forEach { if (!it.isRecycled) it.recycle() }
-            Toast.makeText(
-                this, error.message ?: "Не удалось создать сравнительный предпросмотр",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-
-        val comparison = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        val labels = listOf("Delta E 76", "Delta E 2000")
-        previews.forEachIndexed { index, bitmap ->
-            val column = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(4), 0, dp(4), 0)
-            }
-            column.addView(TextView(this).apply {
-                text = labels[index]
-                textSize = 14f
-                setTextColor(0xFFFFFFFF.toInt())
-            }, matchWrap())
-            column.addView(ImageView(this).apply {
-                setImageBitmap(bitmap)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                adjustViewBounds = true
-                setBackgroundColor(0xFF202438.toInt())
-                contentDescription = "Предпросмотр \${labels[index]}"
-            }, LinearLayout.LayoutParams(
-                0, dp(210), 1f
-            ))
-            comparison.addView(column, LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-            ))
-        }
-
-        val scroll = ScrollView(this).apply {
-            addView(comparison)
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(
-                "Сравнение методов" +
-                    if (paletteDithering == PaletteDithering.NONE) "" else " • дизеринг включён"
-            )
-            .setView(scroll)
-            .setPositiveButton("Закрыть", null)
-            .create()
-        dialog.setOnDismissListener {
-            previews.forEach { if (!it.isRecycled) it.recycle() }
-        }
-        dialog.show()
-    }
-
     private fun prepareTemplate() {
         val source = sourceBitmap ?: return
         val columns = gridWidthInput.text.toString().toIntOrNull()
@@ -505,9 +354,7 @@ class MainActivity : ComponentActivity() {
         }
 
         try {
-            val prepared = PixelArtProcessor.convert(
-                source, columns, paletteMetric, paletteDithering
-            )
+            val prepared = PixelArtProcessor.convert(source, columns)
             val file = File(filesDir, TEMPLATE_FILE_NAME)
             FileOutputStream(file).use { output ->
                 if (!prepared.bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
@@ -634,8 +481,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val SETTINGS_PREFS = "pix_user_settings"
         private const val KEY_GRID_WIDTH = "grid_width"
-        private const val KEY_PALETTE_METRIC = "palette_metric"
-        private const val KEY_PALETTE_DITHERING = "palette_dithering"
         private const val KEY_TEMPLATE_GRID_WIDTH = "template_grid_width"
         private const val KEY_TEMPLATE_GRID_HEIGHT = "template_grid_height"
         private const val KEY_TEMPLATE_FINGERPRINT = "template_fingerprint"
