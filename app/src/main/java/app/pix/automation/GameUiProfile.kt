@@ -902,12 +902,11 @@ object GameUiProfile {
         val detected = detectLayout(bitmap)
         if (detected != null) {
             observedLayout = detected
-            return detected
+            return currentLayout(size)
         }
-        // Do not identify an unknown screen from the fallback estimate. The
-        // estimate is only for initial overlay placement; automation taps require
-        // actual separators from this screenshot or a cached same-size layout.
-        return null
+        // A saved, user-adjusted profile is a valid fallback for this screen.
+        // Without it, automation still refuses to guess from estimated bounds.
+        return if (manualProfile != null) currentLayout(size) else null
     }
 
     internal fun hasColorButtonBorderCoverage(whiteSamples: Int, sampleCount: Int): Boolean =
