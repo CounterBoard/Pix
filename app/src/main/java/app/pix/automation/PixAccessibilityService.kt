@@ -49,6 +49,10 @@ class PixAccessibilityService : AccessibilityService() {
     private var guardPassActive = false
     private val guardMismatchCells = java.util.ArrayDeque<Int>()
     private val drawingPassCells = java.util.ArrayDeque<Pair<Int, PaletteRecognition>>()
+    // Cell indices known to match the template in the most recent full-board scan.
+    private val verifiedCorrectCellIndices = mutableSetOf<Int>()
+    // A red Place button after a tap is not proof of failure; recheck these cells on the next board scan.
+    private val deferredPlacementCellIndices = linkedSetOf<Int>()
     private var drawingPassActive = false
     private var drawingPassRetry = 0
     private var drawingPassScreenSize: GameUiProfile.ScreenSize? = null
@@ -490,8 +494,9 @@ class PixAccessibilityService : AccessibilityService() {
         val progress = getSharedPreferences(PROGRESS_PREFS, MODE_PRIVATE)
         val savedFingerprint = progress.getInt(PROGRESS_ORDER_FINGERPRINT, Int.MIN_VALUE)
         if (savedFingerprint != drawOrderFingerprint) {
-            // Progress from the previous row-major algorithm (or another art)
-            // cannot be reused with this route.
+            // Progress and deferred cells from another template cannot be reused.
+            verifiedCorrectCellIndices.clear()
+            deferredPlacementCellIndices.clear()
             currentCell = 0
             currentPhase = CellPhase.CHECK_CELL
             pendingTargetHex = null
@@ -875,22 +880,31 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     private fun tapPlace(size: GameUiProfile.ScreenSize) {
+        val sessionId = automationSessionId
         tap(GameUiProfile.placeButton(size)) {
-            // The game can keep the button disabled for longer than five seconds.
-            // Advance only after the button visibly leaves its busy state and
-            // returns to the active #E50914 color.
-            waitForPlaceButtonReady(observedBusy = false, polls = 0)
+            publishAutomationStatus(
+                "Pixel Battle обрабатывает пиксель. Жду кнопку «ПОСТАВИТЬ»… " +
+                    "Прогресс: ${progressPercent()}%."
+            )
+            handler.postDelayed(
+                { verifyPlaceButtonAfterTap(sessionId) },
+                PLACE_BUTTON_VERIFY_DELAY_MS
+            )
         }
     }
 
-    private fun waitForPlaceButtonReady(
-        observedBusy: Boolean,
-        polls: Int,
-        sessionId: Long = automationSessionId
-    ) {
+    /**
+     * Check the left-side red samples once after a tap. If red disappeared,
+     * the action was accepted. If red remains, defer this cell and continue:
+     * spending stored pixels can make the button contract for only a fraction
+     * of a second, so the button itself is not a reliable success signal.
+     * Deferred cells are verified together with unknown cells by the next
+     * full-board screenshot pass.
+     */
+    private fun verifyPlaceButtonAfterTap(sessionId: Long) {
         if (!running || paused || sessionId != automationSessionId) return
-        if (polls >= MAX_PLACE_BUTTON_POLLS) {
-            pauseDrawing("Кнопка «ПОСТАВИТЬ» не вернулась к активному цвету #E50914. Проверьте Pixel Battle и нажмите ▶ для повтора.")
+        val flatCellIndex = drawOrder.getOrNull(currentCell) ?: run {
+            pauseDrawing("Не удалось определить клетку после нажатия «ПОСТАВИТЬ».")
             return
         }
 
@@ -899,28 +913,35 @@ class PixAccessibilityService : AccessibilityService() {
                 screen.recycle()
                 return@captureWithGuideHidden
             }
-            val isReady = GameUiProfile.placeButtonReady(screen)
+            if (!GameUiProfile.isPixelBattleScreen(screen)) {
+                val diagnostic = GameUiProfile.diagnostics(screen)
+                screen.recycle()
+                pauseDrawing("После нажатия «ПОСТАВИТЬ» не распознан Pixel Battle. $diagnostic")
+                return@captureWithGuideHidden
+            }
+
+            val redStillVisible = GameUiProfile.placeButtonRedVisible(screen)
             screen.recycle()
 
-            when {
-                !isReady -> {
-                    if (polls % 5 == 0) toast("Pixel Battle обрабатывает пиксель. Жду кнопку «ПОСТАВИТЬ»…")
-                    handler.postDelayed({
-                        waitForPlaceButtonReady(observedBusy = true, polls = polls + 1, sessionId = sessionId)
-                    }, PLACE_BUTTON_POLL_INTERVAL_MS)
-                }
-                observedBusy -> {
-                    publishAutomationStatus("Кнопка «ПОСТАВИТЬ» активна. Перехожу к следующему пикселю.")
-                    finishCellAndScheduleNext()
-                }
-                else -> {
-                    // A very fast response may complete between two captures.
-                    // Require observing the busy state to avoid double placing.
-                    handler.postDelayed({
-                        waitForPlaceButtonReady(observedBusy = false, polls = polls + 1, sessionId = sessionId)
-                    }, PLACE_BUTTON_POLL_INTERVAL_MS)
-                }
+            if (redStillVisible) {
+                deferredPlacementCellIndices += flatCellIndex
+                verifiedCorrectCellIndices.remove(flatCellIndex)
+                val cellX = flatCellIndex % gridWidth
+                val cellY = flatCellIndex / gridWidth
+                publishAutomationStatus(
+                    "Кнопка «ПОСТАВИТЬ» осталась красной. Клетка x=${cellX + 1}, " +
+                        "y=${cellY + 1} отложена для повторной проверки. " +
+                        "Прогресс: ${progressPercent()}%. Отложено: ${deferredPlacementCellIndices.size}."
+                )
+            } else {
+                deferredPlacementCellIndices.remove(flatCellIndex)
+                verifiedCorrectCellIndices += flatCellIndex
+                publishAutomationStatus(
+                    "Красный цвет кнопки «ПОСТАВИТЬ» исчез — нажатие принято. " +
+                        "Прогресс: ${progressPercent()}%."
+                )
             }
+            finishCellAndScheduleNext()
         }
     }
 
@@ -1045,6 +1066,7 @@ class PixAccessibilityService : AccessibilityService() {
                 screen.recycle(); pauseDrawing("Интерфейс Pixel Battle изменился или свернут. Расстановка остановлена."); return@captureWithGuideHidden
             }
             val candidates = mutableListOf<Pair<Int, PaletteRecognition>>()
+            val verifiedCorrect = mutableSetOf<Int>()
             var uncertain = 0
             var blocked = 0
             val total = gridWidth * gridHeight
@@ -1056,7 +1078,14 @@ class PixAccessibilityService : AccessibilityService() {
                 if (!GameUiProfile.isSafeBoardTap(point, size) || isControlPanelOverlapping(point)) { blocked++; continue }
                 val recognized = recognizeCellAt(screen, x, y)
                 when (recognized) {
-                    is PaletteRecognition.Exact -> if (!recognized.hex.equals(targetColorForCell(x, y), ignoreCase = true)) candidates += position to recognized
+                    is PaletteRecognition.Exact -> {
+                        if (recognized.hex.equals(targetColorForCell(x, y), ignoreCase = true)) {
+                            verifiedCorrect += index
+                            deferredPlacementCellIndices.remove(index)
+                        } else {
+                            candidates += position to recognized
+                        }
+                    }
                     PaletteRecognition.EmptyCanvas -> if (targetColorForCell(x, y) != null) candidates += position to recognized
                     is PaletteRecognition.Darkened, is PaletteRecognition.Unknown -> uncertain++
                 }
@@ -1076,6 +1105,8 @@ class PixAccessibilityService : AccessibilityService() {
                 }
                 if (!adjacent) { selected += candidate; selectedIndices += index }
             }
+            verifiedCorrectCellIndices.clear()
+            verifiedCorrectCellIndices.addAll(verifiedCorrect)
             drawingPassCells.clear()
             selected.forEach { drawingPassCells.addLast(it) }
             drawingPassActive = drawingPassCells.isNotEmpty()
@@ -1086,7 +1117,12 @@ class PixAccessibilityService : AccessibilityService() {
             saveProgressState()
             if (drawingPassActive) {
                 drawingPassRetry = 0
-                publishAutomationStatus("Проверка по одному снимку: к исправлению ${selected.size}, не распознано ${uncertain}. Соседние клетки отложены.")
+                publishAutomationStatus(
+                    "Проверка по одному снимку: к исправлению ${selected.size}, " +
+                        "не распознано ${uncertain}, отложено после нажатия: " +
+                        "${deferredPlacementCellIndices.size}. Прогресс: ${progressPercent()}%. " +
+                        "Соседние клетки отложены."
+                )
                 processNextCell()
             } else if (uncertain == 0) {
                 drawingPassRetry = 0
@@ -1097,7 +1133,11 @@ class PixAccessibilityService : AccessibilityService() {
             } else {
                 automationDrawing = false
                 drawingPassRetry++
-                publishAutomationStatus("Ожидаю распознавания отложенных клеток: ${uncertain}. Повторная проверка №${drawingPassRetry}…")
+                publishAutomationStatus(
+                    "Ожидаю распознавания отложенных клеток: ${uncertain}; " +
+                        "после нажатия кнопки отложено: ${deferredPlacementCellIndices.size}. " +
+                        "Прогресс: ${progressPercent()}%. Повторная проверка №${drawingPassRetry}…"
+                )
                 handler.postDelayed({ processNextCell() }, CELL_COLOR_RECHECK_DELAY_MS)
             }
         }
@@ -1129,6 +1169,7 @@ class PixAccessibilityService : AccessibilityService() {
             }
 
             guardMismatchCells.clear()
+            val verifiedCorrect = mutableSetOf<Int>()
             var blocked = 0
             var uncertain = 0
             val total = gridWidth * gridHeight
@@ -1161,7 +1202,10 @@ class PixAccessibilityService : AccessibilityService() {
                 }
                 if (confidentlyRecognized) {
                     val target = targetColorForCell(cellX, cellY)
-                    if (!current.equals(target, ignoreCase = true)) {
+                    if (current.equals(target, ignoreCase = true)) {
+                        verifiedCorrect += index
+                        deferredPlacementCellIndices.remove(index)
+                    } else {
                         guardMismatchCells.addLast(position)
                     }
                 }
@@ -1171,6 +1215,8 @@ class PixAccessibilityService : AccessibilityService() {
             if (!running || paused) return@captureWithGuideHidden
 
             skippedCells = blocked
+            verifiedCorrectCellIndices.clear()
+            verifiedCorrectCellIndices.addAll(verifiedCorrect)
             currentPhase = CellPhase.CHECK_CELL
             pendingTargetHex = null
             if (guardMismatchCells.isEmpty()) {
@@ -1179,9 +1225,16 @@ class PixAccessibilityService : AccessibilityService() {
                 currentCell = 0
                 saveProgressState()
                 if (uncertain == 0) {
-                    publishAutomationStatus("Защита активна: все доступные пиксели совпадают. Продолжаю проверку.")
+                    publishAutomationStatus(
+                        "Защита активна: все доступные пиксели совпадают. " +
+                            "Прогресс: ${progressPercent()}%. Продолжаю проверку."
+                    )
                 } else {
-                    publishAutomationStatus("Защита активна. Не удалось уверенно распознать клеток: $uncertain. Повторно проверю их на следующем снимке.")
+                    publishAutomationStatus(
+                        "Защита активна. Не удалось уверенно распознать клеток: $uncertain; " +
+                            "отложено после нажатия: ${deferredPlacementCellIndices.size}. " +
+                            "Прогресс: ${progressPercent()}%. Повторно проверю их на следующем снимке."
+                    )
                 }
                 cancelNext()
                 nextCellRunnable = Runnable {
@@ -1444,6 +1497,8 @@ class PixAccessibilityService : AccessibilityService() {
         guardMismatchCells.clear()
         drawingPassActive = false
         drawingPassCells.clear()
+        verifiedCorrectCellIndices.clear()
+        deferredPlacementCellIndices.clear()
         cancelNext()
         currentCell = 0
         skippedCells = 0
@@ -1470,6 +1525,15 @@ class PixAccessibilityService : AccessibilityService() {
     private fun cancelNext() {
         nextCellRunnable?.let(handler::removeCallbacks)
         nextCellRunnable = null
+    }
+
+    private fun progressPercent(): Int {
+        val total = gridWidth * gridHeight
+        if (total <= 0) return 0
+        val accessible = (total - skippedCells).coerceAtLeast(1)
+        return (verifiedCorrectCellIndices.size * 100.0 / accessible)
+            .roundToInt()
+            .coerceIn(0, 100)
     }
 
     private fun publishAutomationStatus(message: String) {
@@ -1519,8 +1583,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val GUIDE_HIDE_DELAY_MS = 80L
         private const val UI_SETTLE_MS = 180L
         private const val TAP_DURATION_MS = 65L
-        private const val PLACE_BUTTON_POLL_INTERVAL_MS = 1_000L
-        private const val MAX_PLACE_BUTTON_POLLS = 120
+        private const val PLACE_BUTTON_VERIFY_DELAY_MS = 180L
         private const val MIN_SCREENSHOT_INTERVAL_MS = 1_050L
         private const val SCREENSHOT_IN_FLIGHT_RECHECK_MS = 100L
         private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
