@@ -82,6 +82,15 @@ data class InterfaceLayoutProfile(
 
     fun save(preferences: SharedPreferences) {
         val safe = validated()
+        val previousPalette = NormalizedRect(
+            preferences.getFloat("${KEY_PALETTE_GRID}_l", Float.NaN),
+            preferences.getFloat("${KEY_PALETTE_GRID}_t", Float.NaN),
+            preferences.getFloat("${KEY_PALETTE_GRID}_r", Float.NaN),
+            preferences.getFloat("${KEY_PALETTE_GRID}_b", Float.NaN)
+        )
+        val paletteChanged = previousPalette != safe.paletteGrid
+        val baseDetected = preferences.getBoolean(KEY_BASE_DETECTED, false)
+        val paletteDetected = preferences.getBoolean(KEY_PALETTE_DETECTED, false) && !paletteChanged
         preferences.edit()
             .putInt(KEY_REFERENCE_WIDTH, safe.referenceWidth)
             .putInt(KEY_REFERENCE_HEIGHT, safe.referenceHeight)
@@ -92,11 +101,8 @@ data class InterfaceLayoutProfile(
             .putRect(KEY_PLACE_BUTTON, safe.placeButton)
             .putRect(KEY_PLACE_RED_PROBE, safe.placeRedProbe)
             .putRect(KEY_PALETTE_GRID, safe.paletteGrid)
-            .putBoolean(
-                KEY_PROFILE_READY,
-                preferences.getBoolean(KEY_BASE_DETECTED, false) &&
-                    preferences.getBoolean(KEY_PALETTE_DETECTED, false)
-            )
+            .putBoolean(KEY_PALETTE_DETECTED, paletteDetected)
+            .putBoolean(KEY_PROFILE_READY, baseDetected && paletteDetected)
             .apply()
     }
 
