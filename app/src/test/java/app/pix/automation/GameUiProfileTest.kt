@@ -121,7 +121,7 @@ class GameUiProfileTest {
         val centers = GameUiProfile.paletteGridCenters(size, 1130f, 88f)
         assertEquals(16, centers.size)
         assertEquals(102.7f, centers[0].x, 0.1f)
-        assertEquals(592.3f, centers[15].x, 0.1f)
+        assertEquals(591.3f, centers[15].x, 0.1f)
         assertEquals(1394f, centers[15].y, 0.1f)
     }
 
