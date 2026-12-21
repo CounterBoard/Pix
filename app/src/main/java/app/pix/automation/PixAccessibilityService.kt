@@ -288,6 +288,23 @@ class PixAccessibilityService : AccessibilityService() {
                 }
                 is BoardScaleCalibrator.Detection.Found -> {
                     val grid = detection.alignment
+                    val minimumConfidence = minOf(
+                        grid.horizontalConfidence,
+                        grid.verticalConfidence
+                    )
+                    if (minimumConfidence < MIN_ALIGNMENT_CONFIDENCE) {
+                        startAfterAlignment = false
+                        automationRequested = false
+                        automationDrawing = false
+                        guardMode = false
+                        toast(
+                            "Узор найден, но точность недостаточна: " +
+                                "X ${(grid.horizontalConfidence * 100).roundToInt()}%, " +
+                                "Y ${(grid.verticalConfidence * 100).roundToInt()}%. " +
+                                "Проверьте, что все 9 клеток Г-узора одного цвета, и повторите."
+                        )
+                        return@captureWithGuideHidden
+                    }
                     val left = grid.leftGridLine.roundToInt()
                     val bottom = grid.bottomGridLine.roundToInt()
                     val width = (grid.cellWidth * gridWidth).roundToInt()
@@ -1415,6 +1432,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
         private const val SCREENSHOT_RETRY_MAX_DELAY_MS = 5_000L
         private const val CELL_COLOR_RECHECK_DELAY_MS = 1_100L
+        private const val MIN_ALIGNMENT_CONFIDENCE = 0.65
         private const val START_AFTER_ALIGNMENT_DELAY_MS = 350L
         private const val GUARD_IDLE_RECHECK_DELAY_MS = 2_500L
     }
