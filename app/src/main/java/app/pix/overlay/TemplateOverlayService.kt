@@ -655,7 +655,7 @@ class TemplateOverlayService : Service() {
 
     private fun moveSetupPanel(dx: Int, dy: Int) {
         controlParams?.let { params ->
-            params.x = (params.x + dx).coerceIn(0, resources.displayMetrics.widthPixels - dp(48))
+            params.x = (params.x + dx).coerceIn(0, resources.displayMetrics.widthPixels - dp(56))
             params.y = (params.y + dy).coerceIn(dp(16), resources.displayMetrics.heightPixels - dp(60))
             controlBar?.let { windowManager?.updateViewLayout(it, params) }
         }
