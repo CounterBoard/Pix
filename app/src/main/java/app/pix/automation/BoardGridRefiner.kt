@@ -130,11 +130,13 @@ object BoardGridRefiner {
         val horizontal = combineAxis(
             initial.leftGridLine,
             initial.cellWidth,
+            initial.horizontalConfidence,
             listOfNotNull(first.horizontal, second.horizontal)
         )
         val vertical = combineAxis(
             initial.bottomGridLine,
             initial.cellHeight,
+            initial.verticalConfidence,
             listOfNotNull(first.vertical, second.vertical)
         )
         return initial.copy(
@@ -150,6 +152,7 @@ object BoardGridRefiner {
     private fun combineAxis(
         initialOrigin: Double,
         initialPitch: Double,
+        initialConfidence: Double,
         fits: List<AxisFit>
     ): Triple<Double, Double, Double> {
         val valid = fits.filter {
@@ -157,7 +160,7 @@ object BoardGridRefiner {
                 it.pitch in MIN_CELL_PITCH..MAX_CELL_PITCH &&
                 it.origin.isFinite() && it.pitch.isFinite()
         }
-        if (valid.isEmpty()) return Triple(initialPitch, initialOrigin, 0.0)
+        if (valid.isEmpty()) return Triple(initialPitch, initialOrigin, initialConfidence)
 
         if (valid.size == 1) {
             val fit = valid.single()
@@ -174,7 +177,7 @@ object BoardGridRefiner {
         if (!pitchesAgree || !originsAgree) {
             val best = valid.maxBy { it.confidence }
             if (abs(first.confidence - second.confidence) < CONFLICT_CONFIDENCE_MARGIN) {
-                return Triple(initialPitch, initialOrigin, 0.0)
+                return Triple(initialPitch, initialOrigin, initialConfidence)
             }
             return Triple(best.pitch, best.origin, best.confidence * CONFLICT_CONFIDENCE_PENALTY)
         }
@@ -204,29 +207,42 @@ object BoardGridRefiner {
         val orthogonalLength = highCoordinate - lowCoordinate
         if (!origin.isFinite() || orthogonalLength < pitch * MIN_ORTHOGONAL_CELLS) return null
 
-        val sampleCount = min(
-            MAX_LINE_SAMPLES,
-            max(MIN_LINE_SAMPLES, (orthogonalLength / 5.0).roundToInt())
-        )
-        val step = orthogonalLength / (sampleCount + 1.0)
-        val observations = mutableListOf<Observation>()
-        val searchRadius = (pitch * LINE_SEARCH_RADIUS_RATIO)
-            .coerceIn(MIN_LINE_SEARCH_RADIUS, MAX_LINE_SEARCH_RADIUS)
-
-        for (lineIndex in 1 until lineCount) {
+        fun observe(
+            lineIndex: Int,
+            searchOrigin: Double,
+            searchPitch: Double
+        ): Observation? {
             val expected = if (verticalLines) {
-                origin + lineIndex * pitch
+                searchOrigin + lineIndex * searchPitch
             } else {
-                origin - lineIndex * pitch
+                searchOrigin - lineIndex * searchPitch
             }
+            val searchRadius = (searchPitch * LINE_SEARCH_RADIUS_RATIO)
+                .coerceIn(MIN_LINE_SEARCH_RADIUS, MAX_LINE_SEARCH_RADIUS)
             val best = bestLinePosition(
                 screenWidth, screenHeight, pixels, expected, searchRadius,
                 lowCoordinate, highCoordinate, step, ignoredAreas, verticalLines
-            ) ?: continue
-            if (best.gain < MIN_LINE_SCORE_GAIN || best.score < MIN_LINE_SCORE) continue
-            observations += Observation(lineIndex.toDouble(), best.coordinate, best.gain)
+            ) ?: return null
+            if (best.gain < MIN_LINE_SCORE_GAIN || best.score < MIN_LINE_SCORE) return null
+            return Observation(lineIndex.toDouble(), best.coordinate, best.gain)
         }
 
+        // First fit only the first few lines near the marker. A small pitch
+        // error compounds with every cell, so this anchor-near fit recentres
+        // the search before distant lines are examined.
+        val seedCount = min(SEED_LINE_COUNT, lineCount - 1)
+        val seedObservations = (1..seedCount).mapNotNull { index ->
+            observe(index, origin, pitch)
+        }
+        if (seedObservations.size < MIN_SEED_OBSERVATIONS) return null
+        val seedFit = fitLine(seedObservations) ?: return null
+        val seedPitch = abs(seedFit.first)
+        if (seedPitch !in MIN_CELL_PITCH..MAX_CELL_PITCH) return null
+
+        // Re-evaluate the whole visible lattice using the anchor-refined fit.
+        val observations = (1 until lineCount).mapNotNull { index ->
+            observe(index, seedFit.second, seedPitch)
+        }
         val minimumObservations = max(
             MINIMUM_OBSERVATIONS,
             ((lineCount - 1) * MIN_OBSERVATION_COVERAGE).roundToInt()
@@ -407,9 +423,11 @@ object BoardGridRefiner {
     private const val MAX_CELL_PITCH = 120.0
     private const val MIN_ORTHOGONAL_CELLS = 5.5
     private const val MARKER_EXCLUSION_CELLS = 5.5
-    private const val LINE_SEARCH_RADIUS_RATIO = 0.22
-    private const val MIN_LINE_SEARCH_RADIUS = 1.0
-    private const val MAX_LINE_SEARCH_RADIUS = 7.0
+    private const val LINE_SEARCH_RADIUS_RATIO = 0.36
+    private const val MIN_LINE_SEARCH_RADIUS = 1.5
+    private const val MAX_LINE_SEARCH_RADIUS = 12.0
+    private const val SEED_LINE_COUNT = 8
+    private const val MIN_SEED_OBSERVATIONS = 5
     private const val CANDIDATE_STEP = 0.5
     private const val MAX_LINE_SAMPLES = 48
     private const val MIN_LINE_SAMPLES = 8
