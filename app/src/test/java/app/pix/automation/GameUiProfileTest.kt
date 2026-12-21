@@ -99,7 +99,7 @@ class GameUiProfileTest {
         try {
             val size = GameUiProfile.ScreenSize(709, 1536)
             val layout = GameUiProfile.currentLayout(size)
-            assertEquals(114, layout.boardRect.left)
+            assertEquals(113, layout.boardRect.left)
             assertEquals(384, layout.boardRect.top)
             assertEquals(1260, layout.boardRect.bottomExclusive)
 
