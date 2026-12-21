@@ -634,10 +634,16 @@ class PixAccessibilityService : AccessibilityService() {
                             "Отложил клетку и продолжаю остальные…"
                     )
                     processNextCell()
+                } else if (retryAttempt >= MAX_CELL_RECOGNITION_RETRIES) {
+                    publishAutomationStatus(
+                        "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
+                            "После ${retryAttempt} повторных проверок клетка отложена; продолжаю работу."
+                    )
+                    skipCurrentCell()
                 } else {
                     publishAutomationStatus(
                         "$reason Координаты: x=${cellX + 1}, y=${cellY + 1}. " +
-                            "Продолжаю распознавание (повтор №${retryAttempt + 1})…"
+                            "Повтор распознавания ${retryAttempt + 1}/${MAX_CELL_RECOGNITION_RETRIES}…"
                     )
                     handler.postDelayed({
                         retryCurrentCellRecognition(cellX, cellY, retryAttempt + 1)
@@ -1464,6 +1470,7 @@ class PixAccessibilityService : AccessibilityService() {
         private const val SCREENSHOT_RETRY_BASE_DELAY_MS = 1_200L
         private const val SCREENSHOT_RETRY_MAX_DELAY_MS = 5_000L
         private const val CELL_COLOR_RECHECK_DELAY_MS = 1_100L
+        private const val MAX_CELL_RECOGNITION_RETRIES = 2
         private const val MIN_ALIGNMENT_CONFIDENCE = 0.65
         private const val START_AFTER_ALIGNMENT_DELAY_MS = 350L
         private const val GUARD_IDLE_RECHECK_DELAY_MS = 2_500L
