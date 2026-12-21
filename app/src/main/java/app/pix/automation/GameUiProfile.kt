@@ -68,6 +68,12 @@ object GameUiProfile {
         manualProfile = profile
     }
 
+    fun resetDetectedInterface() {
+        manualProfile = null
+        observedLayout = null
+        observedPalette = null
+    }
+
     /**
      * Call once for each fresh accessibility screenshot, before inspecting or
      * tapping controls. If a palette overlay dims the separator lines, retain
