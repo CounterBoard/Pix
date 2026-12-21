@@ -1473,6 +1473,10 @@ class PixAccessibilityService : AccessibilityService() {
             sendInterfaceSetupStatus("base", false, "Остановите рисование или защиту перед настройкой интерфейса.")
             return
         }
+        automationSessionId++
+        cancelNext()
+        running = false
+        paused = false
         interfaceScanInProgress = true
         GameUiProfile.resetDetectedInterface()
         getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE).edit()
@@ -1540,6 +1544,10 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
 
+        automationSessionId++
+        cancelNext()
+        running = false
+        paused = false
         interfaceScanInProgress = true
         preferences.edit()
             .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
