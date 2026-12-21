@@ -325,10 +325,10 @@ class TemplateOverlayService : Service() {
         }
         editorProfile = profile
 
-        val overlay = InterfaceEditorView(this, profile, editorTarget) { updated, selected ->
+        val overlay = InterfaceEditorView(this, profile, editorTarget) { updated, selected, persist ->
             editorProfile = updated
             editorTarget = selected
-            updated.save(preferences)
+            if (persist) updated.save(preferences)
             editorView?.setProfile(updated, selected)
         }
         val overlayParams = WindowManager.LayoutParams(
@@ -1068,7 +1068,11 @@ class TemplateOverlayService : Service() {
         context: android.content.Context,
         initialProfile: InterfaceLayoutProfile,
         initialTarget: InterfaceLayoutProfile.Target,
-        private val onProfileChanged: (InterfaceLayoutProfile, InterfaceLayoutProfile.Target) -> Unit
+        private val onProfileChanged: (
+            InterfaceLayoutProfile,
+            InterfaceLayoutProfile.Target,
+            Boolean
+        ) -> Unit
     ) : View(context) {
         private var profile = initialProfile
         private var selectedTarget = initialTarget
@@ -1245,11 +1249,12 @@ class TemplateOverlayService : Service() {
                         )
                     }.validated()
                     profile = next
-                    onProfileChanged(next, selectedTarget)
+                    onProfileChanged(next, selectedTarget, false)
                     invalidate()
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (activeGesture) onProfileChanged(profile, selectedTarget, true)
                     activeGesture = false
                     resizing = false
                     return true
