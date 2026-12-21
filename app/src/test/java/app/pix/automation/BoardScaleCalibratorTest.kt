@@ -48,6 +48,18 @@ class BoardScaleCalibratorTest {
     }
 
     @Test
+    fun detectsNonSquareCellPitchWithoutRejectingCalibration() {
+        val image = markerImage(8.0, horizontalPitch = 9.5, verticalPitch = 6.5)
+        val result = detect(image)
+        assertTrue("Expected a non-square-cell L marker, got $result",
+            result is BoardScaleCalibrator.Detection.Found)
+
+        val alignment = (result as BoardScaleCalibrator.Detection.Found).alignment
+        assertEquals(9.5, alignment.cellWidth, 0.6)
+        assertEquals(6.5, alignment.cellHeight, 0.6)
+    }
+
+    @Test
     fun rejectsMarkerWhenAnEmptyCellContainsSameColorNoise() {
         val image = markerImage(8.0, fillOneEmptyCell = true)
         assertEquals(BoardScaleCalibrator.Detection.NotFound, detect(image))
@@ -141,13 +153,15 @@ class BoardScaleCalibratorTest {
         omitOneMarkerCell: Boolean = false,
         originX: Int = 40,
         originY: Int = 40,
-        fillOneEmptyCell: Boolean = false
+        fillOneEmptyCell: Boolean = false,
+        horizontalPitch: Double = pitch,
+        verticalPitch: Double = pitch
     ): SyntheticImage {
         val width = 260
         val height = 260
         val pixels = IntArray(width * height) { 0xFF070710.toInt() }
-        val cellWidth = pitch - gap
-        val cellHeight = pitch - gap
+        val cellWidth = horizontalPitch - gap
+        val cellHeight = verticalPitch - gap
         val cells = mutableListOf<Pair<Int, Int>>()
 
         if (fillFullBlock) {
@@ -161,10 +175,10 @@ class BoardScaleCalibratorTest {
         if (fillOneEmptyCell) cells += 2 to 2
 
         for ((column, row) in cells) {
-            val left = originX + floor(column * pitch).toInt()
-            val top = originY + floor(row * pitch).toInt()
-            val right = originX + floor(column * pitch + cellWidth).toInt()
-            val bottom = originY + floor(row * pitch + cellHeight).toInt()
+            val left = originX + floor(column * horizontalPitch).toInt()
+            val top = originY + floor(row * verticalPitch).toInt()
+            val right = originX + floor(column * horizontalPitch + cellWidth).toInt()
+            val bottom = originY + floor(row * verticalPitch + cellHeight).toInt()
             val selected = darkenBottomLeftCell && column == 0 && row == 4
             val color = if (selected) 0xFF808080.toInt() else 0xFFFFFFFF.toInt()
             for (y in top until bottom) {
