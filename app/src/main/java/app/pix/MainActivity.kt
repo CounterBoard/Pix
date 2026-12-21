@@ -24,6 +24,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import app.pix.automation.GameUiProfile
 import app.pix.automation.InterfaceLayoutProfile
 import app.pix.automation.PixAccessibilityService
 import app.pix.model.PixelArt
