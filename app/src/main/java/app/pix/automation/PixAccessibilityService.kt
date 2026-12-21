@@ -75,6 +75,8 @@ class PixAccessibilityService : AccessibilityService() {
                     ACTION_STOP_DRAW -> stopDrawing()
                     ACTION_TOGGLE_GUARD -> toggleGuardMode()
                     ACTION_AUTO_ALIGN_TEMPLATE -> autoAlignTemplate()
+                    ACTION_ALIGNMENT_CONFIRMED -> onAlignmentConfirmed()
+                    ACTION_ALIGNMENT_CANCELLED -> onAlignmentCancelled()
                 }
             } catch (error: Exception) {
                 pauseDrawing("Pix восстановился после внутренней ошибки: ${error.message ?: error.javaClass.simpleName}")
@@ -95,6 +97,8 @@ class PixAccessibilityService : AccessibilityService() {
             addAction(ACTION_STOP_DRAW)
             addAction(ACTION_TOGGLE_GUARD)
             addAction(ACTION_AUTO_ALIGN_TEMPLATE)
+            addAction(ACTION_ALIGNMENT_CONFIRMED)
+            addAction(ACTION_ALIGNMENT_CANCELLED)
         }
         if (!commandReceiverRegistered) {
             try {
@@ -249,8 +253,22 @@ class PixAccessibilityService : AccessibilityService() {
 
             val size = GameUiProfile.ScreenSize(screen.width, screen.height)
             val search = GameUiProfile.calibrationSearchRect(size)
-            val pixels = IntArray(screen.width * screen.height)
-            screen.getPixels(pixels, 0, screen.width, 0, 0, screen.width, screen.height)
+            if (search.left < 0 || search.top < 0 || search.width <= 0 || search.height <= 0 ||
+                search.left + search.width > screen.width ||
+                search.top + search.height > screen.height
+            ) {
+                screen.recycle()
+                pauseDrawing("Не удалось определить безопасную область игрового поля.")
+                return@captureWithGuideHidden
+            }
+
+            // Only copy the board rectangle: the previous implementation duplicated
+            // the entire screenshot even though calibration never examines the HUD.
+            val pixels = IntArray(search.width * search.height)
+            screen.getPixels(
+                pixels, 0, search.width,
+                search.left, search.top, search.width, search.height
+            )
 
             val ignoredAreas = mutableListOf<BoardScaleCalibrator.Bounds>()
             val hud = GameUiProfile.coordinateHudRect(size)
@@ -266,14 +284,33 @@ class PixAccessibilityService : AccessibilityService() {
                 )
             }
 
-            val detection = BoardScaleCalibrator.detectCornerMarker(
-                screen.width,
-                screen.height,
+            val localIgnoredAreas = ignoredAreas.mapNotNull { area ->
+                val left = maxOf(area.left, search.left)
+                val top = maxOf(area.top, search.top)
+                val right = minOf(area.rightExclusive, search.left + search.width)
+                val bottom = minOf(area.bottomExclusive, search.top + search.height)
+                if (right <= left || bottom <= top) null else BoardScaleCalibrator.Bounds(
+                    left - search.left, top - search.top, right - left, bottom - top
+                )
+            }
+            val localDetection = BoardScaleCalibrator.detectCornerMarker(
+                search.width,
+                search.height,
                 pixels,
-                BoardScaleCalibrator.Bounds(search.left, search.top, search.width, search.height),
-                ignoredAreas
+                BoardScaleCalibrator.Bounds(0, 0, search.width, search.height),
+                localIgnoredAreas
             )
             screen.recycle()
+            val detection = when (localDetection) {
+                is BoardScaleCalibrator.Detection.Found ->
+                    BoardScaleCalibrator.Detection.Found(
+                        localDetection.alignment.copy(
+                            leftGridLine = localDetection.alignment.leftGridLine + search.left,
+                            bottomGridLine = localDetection.alignment.bottomGridLine + search.top
+                        )
+                    )
+                BoardScaleCalibrator.Detection.NotFound -> localDetection
+            }
 
             running = false
             paused = false
@@ -339,25 +376,41 @@ class PixAccessibilityService : AccessibilityService() {
                             .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_Y, top)
                             .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_WIDTH, width)
                             .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_HEIGHT, height)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CELL_WIDTH, grid.cellWidth)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CELL_HEIGHT, grid.cellHeight)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CONFIDENCE_X, grid.horizontalConfidence)
+                            .putExtra(TemplateOverlayService.EXTRA_ALIGNMENT_CONFIDENCE_Y, grid.verticalConfidence)
                     )
-                    val cellSize = String.format(
-                        java.util.Locale.US, "%.2f",
-                        (grid.cellWidth + grid.cellHeight) / 2.0
-                    )
+                    val cellWidthText = String.format(java.util.Locale.US, "%.2f", grid.cellWidth)
+                    val cellHeightText = String.format(java.util.Locale.US, "%.2f", grid.cellHeight)
                     toast(
-                        "Шаблон совмещён: клетка ${cellSize} px; точность X/Y " +
+                        "Маркер найден. Проверьте опорную точку, размер клетки " +
+                            "${cellWidthText} × ${cellHeightText} px и точность X/Y " +
                             "${(grid.horizontalConfidence * 100).roundToInt()}% / " +
-                            "${(grid.verticalConfidence * 100).roundToInt()}%. " +
-                            "Опорная точка — общая нижняя левая клетка маркера."
+                            "${(grid.verticalConfidence * 100).roundToInt()}% в окне подтверждения."
                     )
-                    if (startAfterAlignment) {
-                        startAfterAlignment = false
-                        handler.postDelayed({
-                            if (!running && !paused) startDrawing()
-                        }, START_AFTER_ALIGNMENT_DELAY_MS)
-                    }
                 }
             }
+        }
+    }
+
+
+    private fun onAlignmentConfirmed() {
+        if (!startAfterAlignment) return
+        startAfterAlignment = false
+        handler.postDelayed({
+            if (!running && !paused) startDrawing()
+        }, START_AFTER_ALIGNMENT_DELAY_MS)
+    }
+
+    private fun onAlignmentCancelled() {
+        startAfterAlignment = false
+        automationRequested = false
+        if (guardMode) {
+            guardMode = false
+            toast("Совмещение отменено. Защита выключена, шаблон не изменён.")
+        } else {
+            toast("Совмещение отменено. Шаблон оставлен без изменений.")
         }
     }
 
@@ -1444,6 +1497,8 @@ class PixAccessibilityService : AccessibilityService() {
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
         const val ACTION_TOGGLE_GUARD = "app.pix.automation.TOGGLE_GUARD"
         const val ACTION_AUTO_ALIGN_TEMPLATE = "app.pix.automation.AUTO_ALIGN_TEMPLATE"
+        const val ACTION_ALIGNMENT_CONFIRMED = "app.pix.automation.ALIGNMENT_CONFIRMED"
+        const val ACTION_ALIGNMENT_CANCELLED = "app.pix.automation.ALIGNMENT_CANCELLED"
 
         const val SERVICE_STATE_PREFS = "pix_accessibility_service_state"
         const val SERVICE_CONNECTED = "service_connected"
