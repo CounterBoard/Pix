@@ -128,6 +128,7 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        automationSessionId++
         getSharedPreferences(SERVICE_STATE_PREFS, MODE_PRIVATE).edit()
             .putBoolean(SERVICE_CONNECTED, false)
             .putLong(SERVICE_DISCONNECTED_AT, System.currentTimeMillis())
