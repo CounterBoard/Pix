@@ -490,15 +490,6 @@ class TemplateOverlayService : Service() {
         }, LinearLayout.LayoutParams(0, dp(36), 1f))
         rows.addView(editActions)
 
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        actions.addView(control("Готово", "Сохранить настройки и закрыть редактор").apply {
-            setOnClickListener { stopSelf() }
-        }, LinearLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, dp(36)))
-        rows.addView(actions)
-
         saveBaseButton = control(
             "Сохранить основную разметку",
             "Подтвердить вручную расставленные границы и кнопки, чтобы перейти к проверке палитры"
