@@ -467,7 +467,7 @@ object GameUiProfile {
         val bottom = (profile.canvasBottom * size.height).roundToInt()
             .coerceIn(top + 1, size.height - 1)
         return base.copy(
-            boardRect = ScreenRect(left, top, size.width - 1 - left, bottom - top + 1)
+            boardRect = ScreenRect(left, top, size.width - 1 - left, bottom - top)
         )
     }
 
@@ -898,7 +898,7 @@ object GameUiProfile {
 
     private fun layoutFor(bitmap: Bitmap): ScreenLayout? {
         val size = ScreenSize(bitmap.width, bitmap.height)
-        observedLayout?.takeIf { it.size == size }?.let { return it }
+        observedLayout?.takeIf { it.size == size }?.let { return currentLayout(size) }
         val detected = detectLayout(bitmap)
         if (detected != null) {
             observedLayout = detected
