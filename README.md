@@ -41,7 +41,7 @@ Pix no longer assumes that the 709×1536 reference screenshot describes every ph
 - the top edge of the bottom action bar;
 - the top edge of the app's bottom navigation tabs.
 
-The canvas search/tap rectangle is calculated between these detected boundaries. Its left edge starts beyond the vertical tool buttons; its upper edge excludes the online counter and header controls; its lower edge stops before the action bar. The coordinate / zoom HUD is excluded as a separate lower-left rectangle relative to the action-bar edge. The floating Pix controls are excluded independently using their current on-screen bounds.
+The canvas search/tap rectangle is calculated between these detected boundaries. Its left edge starts beyond the vertical tool buttons; its upper edge excludes the online counter and header controls; its lower edge stops before the action bar. The coordinate / zoom HUD is excluded as a separate lower-left rectangle. Pix detects its two long horizontal frame strokes and pairs them to recover the actual left/right/top/bottom bounds; this matters because the HUD expands when a longer player name is displayed. A conservative bar-relative rectangle is used only when the HUD outline cannot be located. The floating Pix controls are excluded independently using their current on-screen bounds.
 
 The bottom action bar controls are positioned relative to its detected bounds. The stable white frame of the ЦВЕТ button is checked near the left side, while the tap point is placed on its palette glyph. The ПОСТАВИТЬ button body is checked over a wide region independently of its active red state. Red readiness samples are placed on the expected left edge of that button, scaled to the current screen width.
 
