@@ -498,8 +498,11 @@ class MainActivity : ComponentActivity() {
             overlayButton.isEnabled = base && savedTemplate != null && pixelArt != null
         }
         if (::interfaceSetupButton.isInitialized) {
-            interfaceSetupButton.text = if (ready) "Повторно определить интерфейс Pixel Battle"
-                else "Определить интерфейс Pixel Battle"
+            interfaceSetupButton.text = when {
+                ready -> "Повторно определить интерфейс Pixel Battle"
+                base -> "Проверить палитру 4×4"
+                else -> "Определить интерфейс Pixel Battle"
+            }
         }
     }
 
