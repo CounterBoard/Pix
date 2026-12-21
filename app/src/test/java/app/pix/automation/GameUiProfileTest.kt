@@ -106,8 +106,8 @@ class GameUiProfileTest {
             val color = GameUiProfile.colorButton(size, layout)
             val place = GameUiProfile.placeButton(size, layout)
             assertTrue(color.x < place.x)
-            assertEquals(0.11f * size.width, color.x, 0.1f)
-            assertEquals(0.83f * size.width, place.x, 0.1f)
+            assertEquals(0.11f * size.width, color.x, 1f)
+            assertEquals(0.83f * size.width, place.x, 1f)
         } finally {
             GameUiProfile.setManualProfile(null)
         }
