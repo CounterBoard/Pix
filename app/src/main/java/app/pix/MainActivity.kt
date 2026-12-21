@@ -157,7 +157,7 @@ class MainActivity : ComponentActivity() {
 
         root.addView(sectionTitle("2. Разрешения"), marginParams(top = 20))
         root.addView(TextView(this).apply {
-            text = "Pix использует плавающее окно поверх Telegram и службу специальных возможностей Android для нажатий и проверки отдельных кадров экрана. Отдельная трансляция экрана и ручная калибровка не нужны."
+            text = "Pix использует плавающее окно поверх Telegram и службу специальных возможностей Android для нажатий и проверки отдельных кадров экрана. Отдельная трансляция экрана не нужна. Расположение элементов можно определить автоматически и при необходимости поправить вручную."
             textSize = 13f
             setTextColor(0xFF9CA3AF.toInt())
         }, marginParams(top = 6, bottom = 8))
@@ -176,13 +176,6 @@ class MainActivity : ComponentActivity() {
             setTextColor(0xFFFACC15.toInt())
         }
         root.addView(accessibilityStatus, marginParams(top = 8))
-
-        root.addView(sectionTitle("3. Плавающий шаблон"), marginParams(top = 20))
-        root.addView(TextView(this).apply {
-            text = "Откройте Telegram и Pixel Battle. Нажатие на кнопку ▾ сворачивает или разворачивает шаблон; перетаскивание этой же кнопки перемещает шаблон и панель Pix в обоих состояниях. Изменяйте масштаб кнопками − и +. Для автосовмещения нажмите ⌖: нарисуйте на поле букву Г из 5 клеток вверх и 5 вправо одним цветом (общая угловая клетка считается один раз; остальные клетки квадрата 5×5 оставьте пустыми). После совмещения шаблон зафиксируется сам. Панель Pix располагается над шаблоном."
-            textSize = 13f
-            setTextColor(0xFF9CA3AF.toInt())
-        }, marginParams(top = 6, bottom = 8))
 
         root.addView(sectionTitle("3. Интерфейс Pixel Battle"), marginParams(top = 20))
         root.addView(TextView(this).apply {
