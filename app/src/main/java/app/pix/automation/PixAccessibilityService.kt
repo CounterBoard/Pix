@@ -1605,9 +1605,8 @@ class PixAccessibilityService : AccessibilityService() {
         val preferences = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
         val previousProfile = InterfaceLayoutProfile.readBase(preferences)
         GameUiProfile.resetDetectedInterface()
-        // Preserve a previously confirmed/manual profile while the automatic
-        // scan runs. A failed re-scan must not erase a working configuration.
-        GameUiProfile.setManualProfile(previousProfile)
+        // Keep the persisted profile intact while the automatic scan runs.
+        // It is restored only if automatic recognition fails.
         preferences.edit()
             .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
             .putBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)
@@ -1619,14 +1618,14 @@ class PixAccessibilityService : AccessibilityService() {
         captureWithGuideHidden { screen ->
             try {
                 val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-                // Screenshot dispatch clears transient profile state during an
-                // interface scan; restore the persisted fallback for this frame.
-                GameUiProfile.setManualProfile(previousProfile)
+                // Evaluate automatic recognition without using the saved manual
+                // geometry as evidence; it is only a fallback after this check.
                 val paletteAlreadyOpen = GameUiProfile.paletteOpen(screen)
                 val layout = if (paletteAlreadyOpen) null else GameUiProfile.detectLayout(screen)
                 val colorButtonFound = !paletteAlreadyOpen && GameUiProfile.colorButtonVisible(screen)
                 val placeButtonFound = GameUiProfile.placeButtonVisible(screen)
                 if (layout == null || !colorButtonFound || !placeButtonFound) {
+                    GameUiProfile.setManualProfile(previousProfile)
                     val details = GameUiProfile.diagnostics(screen)
                     finishInterfaceScan(
                         if (paletteAlreadyOpen) {
@@ -1652,6 +1651,7 @@ class PixAccessibilityService : AccessibilityService() {
                     "base"
                 )
             } catch (error: Exception) {
+                GameUiProfile.setManualProfile(previousProfile)
                 finishInterfaceScan(
                     "Ошибка определения основного экрана: ${error.message ?: error.javaClass.simpleName}",
                     false,
