@@ -64,6 +64,7 @@ data class InterfaceLayoutProfile(
             }
             Target.PLACE_RED_PROBE -> copy(
                 placeRedProbe = placeRedProbe.transformed(moveX, moveY, safeScale)
+                    .clampedInside(placeButton)
             )
             Target.PALETTE_GRID -> copy(paletteGrid = paletteGrid.transformed(moveX, moveY, safeScale))
         }
@@ -75,7 +76,7 @@ data class InterfaceLayoutProfile(
         canvasBottom = canvasBottom.coerceIn(canvasTop + MIN_CANVAS_GAP, MAX_CANVAS_BOTTOM),
         colorButton = colorButton.clamped(),
         placeButton = placeButton.clamped(),
-        placeRedProbe = placeRedProbe.clamped(),
+        placeRedProbe = placeRedProbe.clampedInside(placeButton),
         paletteGrid = paletteGrid.clamped()
     )
 
@@ -301,6 +302,25 @@ data class NormalizedRect(
         val r = right.coerceIn(l + MIN_RECT_SIZE, 1f)
         val b = bottom.coerceIn(t + MIN_RECT_SIZE, 1f)
         return NormalizedRect(l, t, r, b)
+    }
+
+    fun clampedInside(parent: NormalizedRect): NormalizedRect {
+        val safeWidth = width.coerceIn(MIN_RECT_SIZE, parent.width)
+        val safeHeight = height.coerceIn(MIN_RECT_SIZE, parent.height)
+        val centerX = ((left + right) / 2f).coerceIn(
+            parent.left + safeWidth / 2f,
+            parent.right - safeWidth / 2f
+        )
+        val centerY = ((top + bottom) / 2f).coerceIn(
+            parent.top + safeHeight / 2f,
+            parent.bottom - safeHeight / 2f
+        )
+        return NormalizedRect(
+            centerX - safeWidth / 2f,
+            centerY - safeHeight / 2f,
+            centerX + safeWidth / 2f,
+            centerY + safeHeight / 2f
+        )
     }
 
     fun relativeTo(parent: NormalizedRect): NormalizedRect {
