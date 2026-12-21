@@ -270,8 +270,10 @@ object BoardScaleCalibrator {
             // the refined geometry. A false or partial pattern is rejected.
             for (row in 0 until 5) {
                 for (column in 0 until 5) {
-                    val centerX = (refinedCornerCenterX + column * refinedCellWidth).roundToInt()
-                    val centerY = (refinedTopCenterY + row * refinedCellHeight).roundToInt()
+                    // Geometry is expressed in continuous pixel-center
+                    // coordinates; floor selects the pixel containing that center.
+                    val centerX = floor(refinedCornerCenterX + column * refinedCellWidth).toInt()
+                    val centerY = floor(refinedTopCenterY + row * refinedCellHeight).toInt()
                     val fraction = matchingFraction(
                         labels, width, height, colorId,
                         centerX, centerY, sampleRadiusX, sampleRadiusY
@@ -336,8 +338,12 @@ object BoardScaleCalibrator {
     ): Double? {
         val radiusX = floor(pitchX * 0.30).toInt().coerceAtLeast(0)
         val radiusY = floor(pitchY * 0.30).toInt().coerceAtLeast(0)
-        val centerX = expectedX.roundToInt()
-        val centerY = expectedY.roundToInt()
+        // expectedX/expectedY describe geometric coordinates (pixel centers
+        // are x + 0.5 / y + 0.5). Convert them to containing pixel indices
+        // with floor; roundToInt shifts exact half-pixel centers into the
+        // neighbouring cell, which breaks 2 px pitches and fractional grids.
+        val centerX = floor(expectedX).toInt()
+        val centerY = floor(expectedY).toInt()
         var sum = 0.0
         var count = 0
         for (y in centerY - radiusY..centerY + radiusY) {
