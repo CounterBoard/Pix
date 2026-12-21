@@ -1629,7 +1629,7 @@ class PixAccessibilityService : AccessibilityService() {
                 profile.saveBaseOnly(
                     getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
                 )
-                GameUiProfile.setManualProfile(null)
+                GameUiProfile.setDetectedProfile(null)
                 finishInterfaceScan(
                     "Основной экран найден автоматически. Верхняя граница взята по нижнему краю окна «Онлайн». " +
                         "Теперь откройте палитру Pixel Battle и нажмите «Проверить палитру».",
@@ -1637,7 +1637,7 @@ class PixAccessibilityService : AccessibilityService() {
                     "base"
                 )
             } catch (error: Exception) {
-                GameUiProfile.setManualProfile(previousProfile)
+                GameUiProfile.setDetectedProfile(previousProfile)
                 finishInterfaceScan(
                     "Ошибка определения основного экрана: ${error.message ?: error.javaClass.simpleName}",
                     false,
@@ -1685,15 +1685,15 @@ class PixAccessibilityService : AccessibilityService() {
                 // First search the palette automatically. If that geometry does
                 // not match, try the rectangle the user may have placed manually
                 // in the editor after the base screen was recognized.
-                GameUiProfile.setManualProfile(null)
+                GameUiProfile.setDetectedProfile(null)
                 var detected = GameUiProfile.detectPaletteForSetup(screen)
                 val usedManualGrid = detected == null
                 if (detected == null) {
-                    GameUiProfile.setManualProfile(baseProfile)
+                    GameUiProfile.setDetectedProfile(baseProfile)
                     detected = GameUiProfile.detectPaletteForSetup(screen)
                 }
                 if (detected == null) {
-                    GameUiProfile.setManualProfile(null)
+                    GameUiProfile.setDetectedProfile(null)
                     finishInterfaceScan(
                         "Не удалось проверить сетку 4×4. Оставьте видимыми все 16 цветов; " +
                             "если автоопределение не справляется, откройте «Ручную настройку интерфейса», " +
@@ -1720,7 +1720,7 @@ class PixAccessibilityService : AccessibilityService() {
                 }
                 val completed = baseProfile.copy(paletteGrid = grid)
                 completed.savePalette(preferences)
-                GameUiProfile.setManualProfile(completed)
+                GameUiProfile.setDetectedProfile(completed)
                 finishInterfaceScan(
                     "Все 16 цветов найдены. Профиль интерфейса сохранён: теперь доступен показ шаблона и ручная настройка.",
                     true,
@@ -1876,7 +1876,7 @@ class PixAccessibilityService : AccessibilityService() {
                                         InterfaceLayoutProfile.read(savedPreferences)
                                             ?: InterfaceLayoutProfile.readBase(savedPreferences)
                                     }
-                                    GameUiProfile.setManualProfile(savedProfile)
+                                    GameUiProfile.setDetectedProfile(savedProfile)
                                     if (observeScreen) GameUiProfile.observe(captured)
                                     callback(captured)
                                 } catch (error: Exception) {

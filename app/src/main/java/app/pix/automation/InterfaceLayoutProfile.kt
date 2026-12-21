@@ -22,7 +22,7 @@ data class InterfaceLayoutProfile(
     /**
      * Saved normalized coordinates are reusable only while the game viewport
      * keeps approximately the same shape. A different orientation or a
-     * substantially wider/narrower display needs a fresh manual setup; blindly
+     * substantially wider/narrower display needs a fresh automatic detection; blindly
      * stretching the old profile would move taps onto unrelated controls.
      */
     fun isCompatibleWith(size: GameUiProfile.ScreenSize): Boolean {
@@ -34,6 +34,16 @@ data class InterfaceLayoutProfile(
         val currentAspect = size.width.toDouble() / size.height
         return abs(currentAspect - referenceAspect) / referenceAspect <= MAX_ASPECT_RATIO_DRIFT
     }
+
+    fun validated(): InterfaceLayoutProfile = copy(
+        canvasLeft = canvasLeft.coerceIn(MIN_CANVAS_LEFT, MAX_CANVAS_LEFT),
+        canvasTop = canvasTop.coerceIn(MIN_CANVAS_TOP, canvasBottom - MIN_CANVAS_GAP),
+        canvasBottom = canvasBottom.coerceIn(canvasTop + MIN_CANVAS_GAP, MAX_CANVAS_BOTTOM),
+        colorButton = colorButton.clamped(),
+        placeButton = placeButton.clamped(),
+        placeRedProbe = placeRedProbe.clampedInside(placeButton),
+        paletteGrid = paletteGrid.clamped()
+    )
 
     fun saveBaseOnly(preferences: SharedPreferences) {
         val safe = validated()
@@ -80,9 +90,6 @@ data class InterfaceLayoutProfile(
         private const val MIN_CANVAS_TOP = 0.12f
         private const val MAX_CANVAS_BOTTOM = 0.94f
         private const val MIN_CANVAS_GAP = 0.25f
-        private const val LINE_HALF_THICKNESS = 0.003f
-        private const val MIN_SCALE_STEP = 0.75f
-        private const val MAX_SCALE_STEP = 1.35f
         private const val MAX_ASPECT_RATIO_DRIFT = 0.10
 
         internal fun fromDetected(
