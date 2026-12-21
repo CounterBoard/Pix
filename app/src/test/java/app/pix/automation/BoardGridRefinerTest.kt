@@ -144,6 +144,58 @@ class BoardGridRefinerTest {
         assertEquals(initial.bottomGridLine, combined.bottomGridLine, 0.0)
     }
 
+    @Test
+    fun doesNotAcceptASingleGridCaptureAsIndependentConfirmation() {
+        val initial = BoardScaleCalibrator.Alignment(
+            cellWidth = 8.0,
+            cellHeight = 7.0,
+            leftGridLine = 50.0,
+            bottomGridLine = 300.0,
+            horizontalConfidence = 0.8,
+            verticalConfidence = 0.8
+        )
+        val oneCapture = BoardGridRefiner.Refinement(
+            horizontal = BoardGridRefiner.AxisFit(50.0, 8.2, 0.95, 20),
+            vertical = BoardGridRefiner.AxisFit(300.0, 7.1, 0.95, 20)
+        )
+
+        val combined = BoardGridRefiner.combine(
+            initial, oneCapture, BoardGridRefiner.Refinement(null, null)
+        )
+
+        assertEquals(initial.cellWidth, combined.cellWidth, 0.0)
+        assertEquals(initial.cellHeight, combined.cellHeight, 0.0)
+        assertEquals(initial.leftGridLine, combined.leftGridLine, 0.0)
+        assertEquals(initial.bottomGridLine, combined.bottomGridLine, 0.0)
+    }
+
+    @Test
+    fun conflictingGridCapturesFallBackToMarkerInsteadOfChoosingTheStrongerOne() {
+        val initial = BoardScaleCalibrator.Alignment(
+            cellWidth = 8.0,
+            cellHeight = 7.0,
+            leftGridLine = 50.0,
+            bottomGridLine = 300.0,
+            horizontalConfidence = 0.8,
+            verticalConfidence = 0.8
+        )
+        val first = BoardGridRefiner.Refinement(
+            horizontal = BoardGridRefiner.AxisFit(50.0, 8.0, 0.95, 20),
+            vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.95, 20)
+        )
+        val conflicting = BoardGridRefiner.Refinement(
+            horizontal = BoardGridRefiner.AxisFit(54.0, 8.8, 0.70, 20),
+            vertical = BoardGridRefiner.AxisFit(304.0, 7.8, 0.70, 20)
+        )
+
+        val combined = BoardGridRefiner.combine(initial, first, conflicting)
+
+        assertEquals(initial.cellWidth, combined.cellWidth, 0.0)
+        assertEquals(initial.cellHeight, combined.cellHeight, 0.0)
+        assertEquals(initial.leftGridLine, combined.leftGridLine, 0.0)
+        assertEquals(initial.bottomGridLine, combined.bottomGridLine, 0.0)
+    }
+
     private data class SyntheticImage(val width: Int, val height: Int, val pixels: IntArray)
 
     private fun canvasGrid(
