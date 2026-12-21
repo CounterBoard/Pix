@@ -66,8 +66,8 @@ object BoardAlignmentValidator {
 
     private const val MIN_CONFIDENCE = 0.55
     private const val MIN_INLIERS = 8
-    private const val MIN_PITCH_ERROR = 0.35
+    private const val MIN_PITCH_ERROR = 0.15
     private const val MAX_PITCH_ERROR_RATIO = 0.025
-    private const val MIN_ORIGIN_ERROR = 1.0
+    private const val MIN_ORIGIN_ERROR = 0.5
     private const val MAX_ORIGIN_ERROR_RATIO = 0.05
 }
