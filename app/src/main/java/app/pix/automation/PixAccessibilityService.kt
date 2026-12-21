@@ -1833,7 +1833,7 @@ class PixAccessibilityService : AccessibilityService() {
 
         publishAutomationStatus(
             "Шаблон дополнительно подстроен по сетке полотна. " +
-                "Клетка: \${String.format(java.util.Locale.US, "%.2f × %.2f", guideWidth.toDouble() / gridWidth, guideHeight.toDouble() / gridHeight)} px. " +
+                "Клетка: ${String.format(java.util.Locale.US, "%.2f × %.2f", guideWidth.toDouble() / gridWidth, guideHeight.toDouble() / gridHeight)} px. " +
                 "Продолжаю проверку с уточнёнными координатами."
         )
         return true
