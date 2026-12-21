@@ -1475,6 +1475,11 @@ class PixAccessibilityService : AccessibilityService() {
         }
         interfaceScanInProgress = true
         GameUiProfile.setManualProfile(null)
+        getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE).edit()
+            .putBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+            .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+            .putBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)
+            .apply()
         sendInterfaceSetupStatus(
             "base", false,
             "Проверяю основной экран. Откройте Pixel Battle с закрытой палитрой и оставьте экран без прокрутки."
@@ -1482,13 +1487,18 @@ class PixAccessibilityService : AccessibilityService() {
         captureWithGuideHidden { screen ->
             try {
                 val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-                val layout = GameUiProfile.detectLayout(screen)
-                val colorButtonFound = GameUiProfile.colorButtonVisible(screen)
+                val paletteAlreadyOpen = GameUiProfile.paletteOpen(screen)
+                val layout = if (paletteAlreadyOpen) null else GameUiProfile.detectLayout(screen)
+                val colorButtonFound = !paletteAlreadyOpen && GameUiProfile.colorButtonVisible(screen)
                 val placeButtonFound = GameUiProfile.placeButtonVisible(screen)
                 if (layout == null || !colorButtonFound || !placeButtonFound) {
                     val details = GameUiProfile.diagnostics(screen)
                     finishInterfaceScan(
-                        "Не удалось подтвердить основной экран, кнопку «Цвет», рамку «Онлайн» и кнопку «ПОСТАВИТЬ». $details",
+                        if (paletteAlreadyOpen) {
+                            "Сначала закройте палитру. Основной экран нужно проверить с закрытой палитрой."
+                        } else {
+                            "Не удалось подтвердить основной экран, кнопку «Цвет», рамку «Онлайн» и кнопку «ПОСТАВИТЬ». $details"
+                        },
                         false,
                         "base"
                     )
@@ -1531,6 +1541,10 @@ class PixAccessibilityService : AccessibilityService() {
         }
 
         interfaceScanInProgress = true
+        preferences.edit()
+            .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+            .putBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)
+            .apply()
         sendInterfaceSetupStatus(
             "palette", false,
             "Проверяю открытую палитру. Убедитесь, что видны все 16 цветных прямоугольников."
