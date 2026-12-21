@@ -86,7 +86,7 @@ class GameUiProfileTest {
         val size = GameUiProfile.ScreenSize(709, 1536)
         val xCenters = floatArrayOf(.148f, .383f, .617f, .852f)
         val rowCenters = intArrayOf(1130, 1218, 1307, 1395)
-        val swatchColors = PaletteGrid.rows.map { row -> row.map(RgbSample::fromHex) }
+        val swatchColors = PaletteGrid.rows.map { row -> row.map { hex -> RgbSample.fromHex(hex) } }
 
         val detected = GameUiProfile.detectPaletteGrid(size) { x, y ->
             var found: RgbSample? = null
