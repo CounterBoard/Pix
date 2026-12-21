@@ -416,13 +416,13 @@ class TemplateOverlayService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        actions.addView(control("Повторить авторасстановку", "Заново определить экран и границы").apply {
+        actions.addView(control("Повторить авторасстановку", "Заново определить основной экран и границы").apply {
             textSize = 11f
             setOnClickListener {
                 sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_BASE_INTERFACE)
                 Toast.makeText(
                     this@TemplateOverlayService,
-                    "Автопоиск запущен. Для повторной проверки цветов затем откройте палитру.",
+                    "Проверка экрана запущена. Закройте палитру; после проверки снова откройте её и выполните шаг 2.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -431,6 +431,28 @@ class TemplateOverlayService : Service() {
             setOnClickListener { stopSelf() }
         }, compactButtonParams())
         rows.addView(actions)
+
+        val baseReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+        paletteScanButton = control("Проверить открытую палитру", "Повторно распознать 16 прямоугольников палитры").apply {
+            isEnabled = baseReady
+            alpha = if (baseReady) 1f else 0.42f
+            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_PALETTE) }
+        }
+        rows.addView(paletteScanButton, LinearLayout.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, dp(36)
+        ).apply { topMargin = dp(4) })
+
+        setupStatus = TextView(this).apply {
+            text = if (preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)) {
+                "Сохранено. Вы можете перемещать и масштабировать выбранные контуры."
+            } else {
+                "После повторного поиска экрана откройте палитру и нажмите «Проверить открытую палитру»."
+            }
+            textSize = 11f
+            setTextColor(0xFFCBD5E1.toInt())
+            setPadding(dp(4), dp(4), dp(4), 0)
+        }
+        rows.addView(setupStatus)
         rows.addView(TextView(this).apply {
             text = "Выберите элемент и перетащите его контур на экране. Потяните за нижний правый маркер, чтобы изменить размер. Кнопки со стрелками и −/+ дают точную подстройку."
             textSize = 11f
