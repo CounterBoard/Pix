@@ -1557,26 +1557,42 @@ class PixAccessibilityService : AccessibilityService() {
                     return@captureWithGuideHidden
                 }
 
-                val detected = GameUiProfile.detectPaletteForSetup(screen)
+                // First search the palette automatically. If that geometry does
+                // not match, try the rectangle the user may have placed manually
+                // in the editor after the base screen was recognized.
+                GameUiProfile.setManualProfile(null)
+                var detected = GameUiProfile.detectPaletteForSetup(screen)
+                val usedManualGrid = detected == null
                 if (detected == null) {
+                    GameUiProfile.setManualProfile(baseProfile)
+                    detected = GameUiProfile.detectPaletteForSetup(screen)
+                }
+                if (detected == null) {
+                    GameUiProfile.setManualProfile(null)
                     finishInterfaceScan(
-                        "Палитра 4×4 не распознана. Откройте её полностью, чтобы были видны все 16 цветов, и повторите проверку.",
+                        "Не удалось проверить сетку 4×4. Оставьте видимыми все 16 цветов; " +
+                            "если автоопределение не справляется, откройте «Ручную настройку интерфейса», " +
+                            "передвиньте или измените сетку палитры и повторите проверку.",
                         false,
                         "palette"
                     )
                     return@captureWithGuideHidden
                 }
 
-                val first = detected.center(0, 0)!!
-                val last = detected.center(3, 3)!!
-                val horizontalStep = (last.x - first.x) / 3f
-                val verticalStep = detected.rowStep
-                val grid = NormalizedRect(
-                    (first.x - horizontalStep * 0.47f) / size.width,
-                    (first.y - verticalStep * 0.47f) / size.height,
-                    (last.x + horizontalStep * 0.47f) / size.width,
-                    (last.y + verticalStep * 0.47f) / size.height
-                ).clamped()
+                val grid = if (usedManualGrid) {
+                    baseProfile.paletteGrid
+                } else {
+                    val first = detected.center(0, 0)!!
+                    val last = detected.center(3, 3)!!
+                    val horizontalStep = (last.x - first.x) / 3f
+                    val verticalStep = detected.rowStep
+                    NormalizedRect(
+                        (first.x - horizontalStep * 0.47f) / size.width,
+                        (first.y - verticalStep * 0.47f) / size.height,
+                        (last.x + horizontalStep * 0.47f) / size.width,
+                        (last.y + verticalStep * 0.47f) / size.height
+                    ).clamped()
+                }
                 val completed = baseProfile.copy(paletteGrid = grid)
                 completed.savePalette(preferences)
                 GameUiProfile.setManualProfile(completed)
