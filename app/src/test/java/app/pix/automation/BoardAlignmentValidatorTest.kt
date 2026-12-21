@@ -48,7 +48,7 @@ class BoardAlignmentValidatorTest {
             markerIndependentlyConfirmed = true
         )
         assertTrue(result.reason, result.accepted)
-        assertTrue(result.reason.contains("Сетка неразличима"))
+        assertTrue(result.reason.contains("Границы сетки неразличимы"))
     }
 
     @Test
