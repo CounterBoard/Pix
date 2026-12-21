@@ -238,7 +238,8 @@ data class InterfaceLayoutProfile(
                 preferences.getRect(KEY_COLOR_BUTTON),
                 preferences.getRect(KEY_PLACE_BUTTON),
                 preferences.getRect(KEY_PLACE_RED_PROBE),
-                preferences.getRect(KEY_PALETTE_GRID)
+                preferences.getRect(KEY_PALETTE_GRID).takeIf { it.isValid() }
+                    ?: NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
             ).takeIf { it.hasValidGeometry() }
         }
 
