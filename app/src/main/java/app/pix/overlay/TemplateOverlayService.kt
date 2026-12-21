@@ -1026,6 +1026,200 @@ class TemplateOverlayService : Service() {
         private const val EDITOR_SCALE_DOWN = 0.94f
     }
 
+    /**
+     * Full-screen transparent editing surface. The selected interface element
+     * can be dragged; dragging its lower-right handle changes its size.
+     */
+    private inner class InterfaceEditorView(
+        context: android.content.Context,
+        initialProfile: InterfaceLayoutProfile,
+        initialTarget: InterfaceLayoutProfile.Target,
+        private val onProfileChanged: (InterfaceLayoutProfile, InterfaceLayoutProfile.Target) -> Unit
+    ) : View(context) {
+        private var profile = initialProfile
+        private var selectedTarget = initialTarget
+        private var downX = 0f
+        private var downY = 0f
+        private var lastX = 0f
+        private var lastY = 0f
+        private var resizing = false
+        private var activeGesture = false
+
+        private val topBottomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xAA22D3EE.toInt()
+            style = Paint.Style.FILL
+        }
+        private val leftBoundaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xAA38BDF8.toInt()
+            style = Paint.Style.FILL
+        }
+        private val colorButtonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xAA22C55E.toInt()
+            style = Paint.Style.FILL
+        }
+        private val placeButtonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xAAEF4444.toInt()
+            style = Paint.Style.FILL
+        }
+        private val redProbePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xCCF97316.toInt()
+            style = Paint.Style.FILL
+        }
+        private val paletteGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xAA6366F1.toInt()
+            style = Paint.Style.FILL
+        }
+        private val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.YELLOW
+            style = Paint.Style.STROKE
+            strokeWidth = dp(3).toFloat()
+        }
+        private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = dp(12).toFloat()
+            setShadowLayer(dp(2).toFloat(), 0f, 0f, Color.BLACK)
+        }
+        private val gridLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xD0FFFFFF.toInt()
+            strokeWidth = dp(1).toFloat()
+        }
+
+        fun setProfile(
+            updated: InterfaceLayoutProfile,
+            target: InterfaceLayoutProfile.Target
+        ) {
+            profile = updated
+            selectedTarget = target
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val size = GameUiProfile.ScreenSize(width, height)
+            val top = profile.rect(InterfaceLayoutProfile.Target.TOP_BOUNDARY, size)
+            val bottom = profile.rect(InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY, size)
+            val left = profile.rect(InterfaceLayoutProfile.Target.LEFT_BOUNDARY, size)
+            val color = profile.rect(InterfaceLayoutProfile.Target.COLOR_BUTTON, size)
+            val place = profile.rect(InterfaceLayoutProfile.Target.PLACE_BUTTON, size)
+            val red = profile.rect(InterfaceLayoutProfile.Target.PLACE_RED_PROBE, size)
+            val palette = profile.rect(InterfaceLayoutProfile.Target.PALETTE_GRID, size)
+
+            drawTarget(canvas, top, topBottomPaint, InterfaceLayoutProfile.Target.TOP_BOUNDARY, "Верхняя")
+            drawTarget(canvas, bottom, topBottomPaint, InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY, "Нижняя")
+            drawTarget(canvas, left, leftBoundaryPaint, InterfaceLayoutProfile.Target.LEFT_BOUNDARY, "Левая")
+            drawTarget(canvas, color, colorButtonPaint, InterfaceLayoutProfile.Target.COLOR_BUTTON, "Цвет")
+            drawTarget(canvas, place, placeButtonPaint, InterfaceLayoutProfile.Target.PLACE_BUTTON, "Поставить")
+            drawTarget(canvas, red, redProbePaint, InterfaceLayoutProfile.Target.PLACE_RED_PROBE, "Красная зона")
+            drawTarget(canvas, palette, paletteGridPaint, InterfaceLayoutProfile.Target.PALETTE_GRID, "Сетка 4×4")
+
+            // The palette is always one editable rectangle, with its 4×4 subdivision shown.
+            val cellWidth = palette.width / 4f
+            val cellHeight = palette.height / 4f
+            for (column in 1..3) {
+                val x = palette.left + column * cellWidth
+                canvas.drawLine(x, palette.top.toFloat(), x, palette.bottomExclusive.toFloat(), gridLinePaint)
+            }
+            for (row in 1..3) {
+                val y = palette.top + row * cellHeight
+                canvas.drawLine(palette.left.toFloat(), y, palette.rightExclusive.toFloat(), y, gridLinePaint)
+            }
+        }
+
+        private fun drawTarget(
+            canvas: Canvas,
+            rect: GameUiProfile.ScreenRect,
+            fill: Paint,
+            target: InterfaceLayoutProfile.Target,
+            label: String
+        ) {
+            canvas.drawRect(
+                rect.left.toFloat(), rect.top.toFloat(),
+                rect.rightExclusive.toFloat(), rect.bottomExclusive.toFloat(), fill
+            )
+            if (selectedTarget == target) {
+                canvas.drawRect(
+                    rect.left.toFloat(), rect.top.toFloat(),
+                    rect.rightExclusive.toFloat(), rect.bottomExclusive.toFloat(), selectedPaint
+                )
+                val handleSize = dp(12).toFloat()
+                canvas.drawRect(
+                    rect.rightExclusive - handleSize,
+                    rect.bottomExclusive - handleSize,
+                    rect.rightExclusive + handleSize,
+                    rect.bottomExclusive + handleSize,
+                    handlePaint
+                )
+                canvas.drawText(
+                    label,
+                    rect.left.toFloat() + dp(3),
+                    (rect.top - dp(6)).coerceAtLeast(dp(14)).toFloat(),
+                    labelPaint
+                )
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val size = GameUiProfile.ScreenSize(width, height)
+            val rect = profile.rect(selectedTarget, size)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    lastX = event.x
+                    lastY = event.y
+                    val handleRadius = dp(28).toFloat()
+                    resizing = event.x >= rect.rightExclusive - handleRadius &&
+                        event.y >= rect.bottomExclusive - handleRadius
+                    activeGesture = true
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!activeGesture) return true
+                    val dxPixels = event.x - lastX
+                    val dyPixels = event.y - lastY
+                    lastX = event.x
+                    lastY = event.y
+                    if (dxPixels == 0f && dyPixels == 0f) return true
+
+                    val next = if (resizing &&
+                        selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
+                        selectedTarget != InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY &&
+                        selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY
+                    ) {
+                        val scaleDelta = (
+                            dxPixels / rect.width.coerceAtLeast(1) +
+                                dyPixels / rect.height.coerceAtLeast(1)
+                            ) / 2f
+                        profile.adjusted(
+                            selectedTarget,
+                            scale = (1f + scaleDelta).coerceIn(0.75f, 1.35f)
+                        )
+                    } else {
+                        profile.adjusted(
+                            selectedTarget,
+                            moveX = dxPixels / width.toFloat().coerceAtLeast(1f),
+                            moveY = dyPixels / height.toFloat().coerceAtLeast(1f)
+                        )
+                    }.validated()
+                    profile = next
+                    onProfileChanged(next, selectedTarget)
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activeGesture = false
+                    resizing = false
+                    return true
+                }
+            }
+            return true
+        }
+    }
+
     private class TemplateGuideView(
         context: android.content.Context,
         private val bitmap: Bitmap,
