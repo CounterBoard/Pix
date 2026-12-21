@@ -62,9 +62,9 @@ object GameUiProfile {
     private var observedPalette: PaletteGridLayout? = null
 
     @Volatile
-    private var manualProfile: InterfaceLayoutProfile? = null
+    private var detectedProfile: InterfaceLayoutProfile? = null
 
-    fun setManualProfile(profile: InterfaceLayoutProfile?) {
+    fun setDetectedProfile(profile: InterfaceLayoutProfile?) {
         manualProfile = profile
     }
 

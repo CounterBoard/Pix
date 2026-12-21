@@ -45,7 +45,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var prepareButton: Button
     private lateinit var overlayButton: Button
     private lateinit var interfaceSetupButton: Button
-    private lateinit var manualLayoutButton: Button
     private lateinit var interfaceStatus: TextView
 
     private val imagePicker =
@@ -191,16 +190,11 @@ class MainActivity : ComponentActivity() {
         root.addView(interfaceSetupButton)
 
         interfaceStatus = TextView(this).apply {
-            text = "Интерфейс ещё не проверен. Если автоопределение не сработает, доступна ручная расстановка элементов."
+            text = "Интерфейс ещё не проверен. Выполните автоматическое определение интерфейса Pixel Battle."
             textSize = 13f
             setTextColor(0xFFFACC15.toInt())
         }
         root.addView(interfaceStatus, marginParams(top = 8))
-
-        manualLayoutButton = actionButton("Ручная настройка интерфейса") {
-            startManualLayoutEditor()
-        }.apply { isEnabled = true }
-        root.addView(manualLayoutButton, marginParams(top = 8))
 
         root.addView(sectionTitle("4. Плавающий шаблон"), marginParams(top = 20))
         root.addView(TextView(this).apply {
@@ -446,17 +440,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun startManualLayoutEditor() {
-        if (!Settings.canDrawOverlays(this)) {
-            requestOverlayPermission()
-            return
-        }
-        startForegroundService(
-            Intent(this, TemplateOverlayService::class.java)
-                .putExtra(TemplateOverlayService.EXTRA_EDITOR_MODE, true)
-        )
-    }
-
     private fun currentInterfaceScreenSize(): GameUiProfile.ScreenSize =
         GameUiProfile.ScreenSize(
             resources.displayMetrics.widthPixels.coerceAtLeast(1),
@@ -488,12 +471,9 @@ class MainActivity : ComponentActivity() {
         interfaceStatus.text = when {
             ready -> "Интерфейс и палитра 4×4 сохранены. Можно показывать шаблон и запускать рисование."
             base -> "Основная разметка сохранена. Шаблон уже можно показать; палитру 4×4 проверьте перед рисованием."
-            else -> "Автоопределение ещё не подтвердило экран. Можно открыть ручную настройку и расставить элементы самостоятельно."
+            else -> "Автоопределение ещё не подтвердило экран. Повторите проверку интерфейса Pixel Battle."
         }
         interfaceStatus.setTextColor(if (ready) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
-        if (::manualLayoutButton.isInitialized) {
-            manualLayoutButton.isEnabled = true
-        }
         if (::overlayButton.isInitialized) {
             overlayButton.isEnabled = base && savedTemplate != null && pixelArt != null
         }

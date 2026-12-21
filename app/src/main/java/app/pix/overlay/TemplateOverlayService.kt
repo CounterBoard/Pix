@@ -24,9 +24,7 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowManager
-import android.widget.ArrayAdapter
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import app.pix.automation.GameUiProfile
@@ -61,24 +59,8 @@ class TemplateOverlayService : Service() {
     private var collapsed = false
     private var guideTemporarilyHidden = false
     private var setupMode = false
-    private var editorMode = false
     private var setupStatus: TextView? = null
     private var paletteScanButton: TextView? = null
-    private var editorView: InterfaceEditorView? = null
-    private var editorProfile: InterfaceLayoutProfile? = null
-    private var editorNeedsBaseSave = false
-    private var saveBaseButton: TextView? = null
-    private var editorTargetSpinner: Spinner? = null
-    private var editorTarget = InterfaceLayoutProfile.Target.TOP_BOUNDARY
-    private var editorCollapseButton: TextView? = null
-    private var editorHeaderTitle: TextView? = null
-    private var editorCloseButton: TextView? = null
-    private var editorRows: LinearLayout? = null
-    private var editorOverlayParams: WindowManager.LayoutParams? = null
-    private var editorScreenSize: GameUiProfile.ScreenSize? = null
-    private var editorResetProfile: InterfaceLayoutProfile? = null
-    private var editorCommittedProfile: InterfaceLayoutProfile? = null
-    private val editorUndoStack = java.util.ArrayDeque<InterfaceLayoutProfile>()
     private var setupRows: LinearLayout? = null
 
     private val guideVisibilityReceiver = object : BroadcastReceiver() {
@@ -89,18 +71,12 @@ class TemplateOverlayService : Service() {
                     // while Pix checks game colors and button readiness.
                     guideTemporarilyHidden = true
                     guideView?.visibility = View.INVISIBLE
-                    if (setupMode || editorMode) {
-                        controlBar?.visibility = View.INVISIBLE
-                        editorView?.visibility = View.INVISIBLE
-                    }
+                    if (setupMode) controlBar?.visibility = View.INVISIBLE
                 }
                 ACTION_SHOW_GUIDE -> {
                     guideTemporarilyHidden = false
                     if (!collapsed) guideView?.visibility = View.VISIBLE
-                    if (setupMode || editorMode) {
-                        controlBar?.visibility = View.VISIBLE
-                        editorView?.visibility = if (editorMode) View.VISIBLE else View.GONE
-                    }
+                    if (setupMode) controlBar?.visibility = View.VISIBLE
                 }
                 ACTION_EXPAND_GUIDE_FOR_VALIDATION -> {
                     guideTemporarilyHidden = false
@@ -175,13 +151,8 @@ class TemplateOverlayService : Service() {
 
         startOverlayForeground()
         setupMode = intent?.getBooleanExtra(EXTRA_SETUP_MODE, false) == true
-        editorMode = intent?.getBooleanExtra(EXTRA_EDITOR_MODE, false) == true
         if (setupMode) {
             showInterfaceSetupPanel()
-            return START_NOT_STICKY
-        }
-        if (editorMode) {
-            showInterfaceEditor()
             return START_NOT_STICKY
         }
         val path = intent?.getStringExtra(EXTRA_IMAGE_PATH) ?: run {
@@ -228,7 +199,6 @@ class TemplateOverlayService : Service() {
     private fun showInterfaceSetupPanel() {
         removeWindows()
         setupMode = true
-        editorMode = false
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         val currentSize = GameUiProfile.ScreenSize(
@@ -334,352 +304,20 @@ class TemplateOverlayService : Service() {
         }
     }
 
-    private fun showInterfaceEditor() {
-        removeWindows()
-        setupMode = false
-        editorMode = true
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val currentSize = GameUiProfile.ScreenSize(
-            resources.displayMetrics.widthPixels.coerceAtLeast(1),
-            resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        )
-        editorScreenSize = currentSize
-        val storedProfile = InterfaceLayoutProfile.readBase(preferences)
-        val savedProfile = storedProfile?.takeIf { it.isCompatibleWith(currentSize) }
-        val profile = savedProfile ?: InterfaceLayoutProfile.manualDefaults(currentSize)
-        editorNeedsBaseSave = savedProfile == null
-        editorResetProfile = profile
-        editorCommittedProfile = profile
-        editorUndoStack.clear()
-        if (storedProfile != null && savedProfile == null) {
-            preferences.edit()
-                .putBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
-                .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
-                .putBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)
-                .apply()
-        }
-        editorProfile = profile
-
-        val frame = editorFrameRect(profile, editorTarget, currentSize)
-        val overlay = InterfaceEditorView(this, profile, editorTarget) { updated, selected, persist ->
-            editorProfile = updated
-            editorTarget = selected
-            if (persist) {
-                val committed = editorCommittedProfile
-                if (committed != null && committed != updated) {
-                    if (editorUndoStack.size >= MAX_EDITOR_UNDO) editorUndoStack.removeFirst()
-                    editorUndoStack.addLast(committed)
-                }
-                editorCommittedProfile = updated
-                updated.save(preferences)
-                GameUiProfile.setManualProfile(updated)
-            }
-            editorView?.setProfile(updated, selected)
-            updateEditorSelectionWindow()
-        }.apply {
-            setFrame(frame.left, frame.top, currentSize)
-        }
-        val overlayParams = WindowManager.LayoutParams(
-            frame.width,
-            frame.height,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = frame.left
-            y = frame.top
-        }
-        editorOverlayParams = overlayParams
-
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(7), dp(8), dp(7))
-            background = panelBackground()
-        }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        editorCollapseButton = control("▾", "Свернуть или развернуть панель настройки").apply {
-            setOnClickListener { toggleEditorPanel() }
-            setOnTouchListener(
-                CollapseDragListener(ViewConfiguration.get(this@TemplateOverlayService).scaledTouchSlop) { dx, dy ->
-                    moveSetupPanel(dx, dy)
-                }
-            )
-        }
-        header.addView(editorCollapseButton, compactButtonParams())
-        editorHeaderTitle = TextView(this).apply {
-            text = "Ручная настройка"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(dp(6), 0, dp(6), 0)
-        }
-        header.addView(editorHeaderTitle, LinearLayout.LayoutParams(
-            0, WindowManager.LayoutParams.WRAP_CONTENT, 1f
-        ))
-        editorCloseButton = control("×", "Сохранить настройки и закрыть редактор").apply {
-            setOnClickListener { stopSelf() }
-        }
-        header.addView(editorCloseButton, compactButtonParams())
-        panel.addView(header)
-
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        editorRows = rows
-        val spinner = Spinner(this).apply {
-            val labels = InterfaceLayoutProfile.Target.entries.map { it.label }
-            adapter = object : ArrayAdapter<String>(
-                this@TemplateOverlayService,
-                android.R.layout.simple_spinner_item,
-                labels
-            ) {
-                private fun styledRow(position: Int, recycled: View?): View {
-                    val row = (recycled as? TextView) ?: TextView(this@TemplateOverlayService)
-                    row.text = getItem(position).orEmpty()
-                    row.textSize = 14f
-                    row.setTextColor(Color.WHITE)
-                    row.gravity = Gravity.CENTER_VERTICAL
-                    row.setPadding(dp(12), dp(7), dp(12), dp(7))
-                    row.background = GradientDrawable().apply {
-                        setColor(0xE61B2035.toInt())
-                        cornerRadius = dp(7).toFloat()
-                    }
-                    return row
-                }
-                override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
-                    styledRow(position, convertView)
-                override fun getDropDownView(position: Int, convertView: View?, parent: android.view.ViewGroup): View =
-                    styledRow(position, convertView)
-            }
-            setBackground(panelBackground())
-            setPadding(dp(4), 0, dp(4), 0)
-            setSelection(InterfaceLayoutProfile.Target.entries.indexOf(editorTarget).coerceAtLeast(0))
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(
-                    parent: android.widget.AdapterView<*>?,
-                    view: View?,
-                    position: Int,
-                    id: Long
-                ) {
-                    editorTarget = InterfaceLayoutProfile.Target.entries[position]
-                    editorView?.setProfile(editorProfile ?: return, editorTarget)
-                    updateEditorSelectionWindow()
-                }
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            }
-        }
-        editorTargetSpinner = spinner
-        rows.addView(spinner, LinearLayout.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, dp(42)
-        ).apply { topMargin = dp(5) })
-
-        val editActions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        editActions.addView(control("Отменить", "Отменить последнее ручное изменение").apply {
-            textSize = 11f
-            setOnClickListener { undoEditorChange() }
-        }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(4) })
-        editActions.addView(control("Сбросить элемент", "Вернуть выбранный элемент к исходной разметке").apply {
-            textSize = 11f
-            setOnClickListener { resetEditorTarget() }
-        }, LinearLayout.LayoutParams(0, dp(36), 1f))
-        rows.addView(editActions)
-
-        saveBaseButton = control(
-            "Сохранить основную разметку",
-            "Подтвердить вручную расставленные границы и элементы основного интерфейса"
-        ).apply {
-            visibility = if (editorNeedsBaseSave) View.VISIBLE else View.GONE
-            setOnClickListener {
-                val current = editorProfile ?: return@setOnClickListener
-                current.saveBaseOnly(preferences)
-                GameUiProfile.setManualProfile(current)
-                editorCommittedProfile = current
-                editorNeedsBaseSave = false
-                visibility = View.GONE
-                Toast.makeText(
-                    this@TemplateOverlayService,
-                    "Основная разметка сохранена. Шаблон можно показать; палитру проверьте перед рисованием.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-        rows.addView(saveBaseButton, LinearLayout.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, dp(36)
-        ).apply { topMargin = dp(4) })
-
-        panel.addView(rows)
-
-        val panelParams = WindowManager.LayoutParams(
-            min(dp(340), resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(260)),
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(8)
-            y = dp(70)
-        }
-
-        try {
-            editorView = overlay
-            controlBar = panel
-            controlParams = panelParams
-            windowManager?.addView(overlay, overlayParams)
-            windowManager?.addView(panel, panelParams)
-            controlsRow = rows
-        } catch (error: Exception) {
-            runCatching { windowManager?.removeView(overlay) }
-            runCatching { windowManager?.removeView(panel) }
-            Toast.makeText(this, "Не удалось открыть редактор: ${error.message}", Toast.LENGTH_LONG).show()
-            stopSelf()
-        }
-    }
-
-    private fun editorFrameRect(
-        profile: InterfaceLayoutProfile,
-        target: InterfaceLayoutProfile.Target,
-        size: GameUiProfile.ScreenSize
-    ): GameUiProfile.ScreenRect {
-        val selected = profile.rect(target, size)
-        val padding = dp(28)
-        val left = (selected.left - padding).coerceAtLeast(0)
-        val top = (selected.top - padding).coerceAtLeast(0)
-        val right = (selected.rightExclusive + padding).coerceAtMost(size.width)
-        val bottom = (selected.bottomExclusive + padding).coerceAtMost(size.height)
-        return GameUiProfile.ScreenRect(
-            left, top,
-            (right - left).coerceAtLeast(1),
-            (bottom - top).coerceAtLeast(1)
-        )
-    }
-
-    private fun updateEditorSelectionWindow() {
-        val profile = editorProfile ?: return
-        val size = editorScreenSize ?: return
-        val params = editorOverlayParams ?: return
-        val frame = editorFrameRect(profile, editorTarget, size)
-        params.width = frame.width
-        params.height = frame.height
-        params.x = frame.left
-        params.y = frame.top
-        editorView?.setFrame(frame.left, frame.top, size)
-        editorView?.let { view -> runCatching { windowManager?.updateViewLayout(view, params) } }
-    }
-
-    private fun commitEditorProfile(updated: InterfaceLayoutProfile) {
-        val previous = editorCommittedProfile
-        if (previous != null && previous != updated) {
-            if (editorUndoStack.size >= MAX_EDITOR_UNDO) editorUndoStack.removeFirst()
-            editorUndoStack.addLast(previous)
-        }
-        editorProfile = updated
-        editorCommittedProfile = updated
-        updated.save(getSharedPreferences(PREFS_NAME, MODE_PRIVATE))
-        GameUiProfile.setManualProfile(updated)
-        editorView?.setProfile(updated, editorTarget)
-        updateEditorSelectionWindow()
-    }
-
-    private fun undoEditorChange() {
-        val previous = editorUndoStack.pollLast()
-        if (previous == null) {
-            Toast.makeText(this, "Изменений для отмены нет.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        editorProfile = previous
-        editorCommittedProfile = previous
-        previous.save(getSharedPreferences(PREFS_NAME, MODE_PRIVATE))
-        GameUiProfile.setManualProfile(previous)
-        editorView?.setProfile(previous, editorTarget)
-        updateEditorSelectionWindow()
-    }
-
-    private fun resetEditorTarget() {
-        val current = editorProfile ?: return
-        val baseline = editorResetProfile ?: return
-        val updated = current.resetTarget(editorTarget, baseline)
-        if (updated == current) {
-            Toast.makeText(this, "Выбранный элемент уже соответствует исходной разметке.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        commitEditorProfile(updated)
-    }
-
-    private fun panelBackground() = GradientDrawable().apply {
-        setColor(0xB80E1022.toInt())
-        setStroke(dp(1), 0xFF9CA3AF.toInt())
-        cornerRadius = dp(11).toFloat()
-    }
-
-    private fun moveSetupPanel(dx: Int, dy: Int) {
-        controlParams?.let { params ->
-            params.x = (params.x + dx).coerceIn(0, resources.displayMetrics.widthPixels - dp(56))
-            params.y = (params.y + dy).coerceIn(dp(16), resources.displayMetrics.heightPixels - dp(60))
-            controlBar?.let { windowManager?.updateViewLayout(it, params) }
-        }
-    }
-
     private fun updateSetupStatus(intent: Intent) {
         val stage = intent.getStringExtra(EXTRA_INTERFACE_STAGE).orEmpty()
         val success = intent.getBooleanExtra(EXTRA_INTERFACE_SUCCESS, false)
         val message = intent.getStringExtra(EXTRA_INTERFACE_STATUS).orEmpty()
         setupStatus?.text = message
         setupStatus?.setTextColor(if (success) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
-        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (stage == "base") {
-            if (success) {
-                editorNeedsBaseSave = false
-                saveBaseButton?.visibility = View.GONE
-            }
+            val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             paletteScanButton?.isEnabled = success ||
                 preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
             paletteScanButton?.alpha = if (paletteScanButton?.isEnabled == true) 1f else 0.42f
-            if (success && editorMode) {
-                InterfaceLayoutProfile.readBase(preferences)?.let { refreshed ->
-                    editorProfile = refreshed
-                    editorCommittedProfile = refreshed
-                    editorResetProfile = refreshed
-                    editorUndoStack.clear()
-                    editorView?.setProfile(refreshed, editorTarget)
-                    updateEditorSelectionWindow()
-                }
-            }
         }
         if (stage == "palette" && success) {
-            InterfaceLayoutProfile.read(preferences)?.let { refreshed ->
-                editorProfile = refreshed
-                editorCommittedProfile = refreshed
-                editorResetProfile = refreshed
-                editorUndoStack.clear()
-                editorView?.setProfile(refreshed, editorTarget)
-                updateEditorSelectionWindow()
-            }
             setupStatus?.text = "$message Вернитесь в приложение Pix: теперь доступна кнопка «Показать шаблон»."
-        }
-    }
-
-    private fun toggleEditorPanel() {
-        val rows = editorRows ?: return
-        val collapsedNow = rows.visibility == View.VISIBLE
-        rows.visibility = if (collapsedNow) View.GONE else View.VISIBLE
-        editorHeaderTitle?.visibility = if (collapsedNow) View.GONE else View.VISIBLE
-        editorCloseButton?.visibility = if (collapsedNow) View.GONE else View.VISIBLE
-        editorCollapseButton?.text = if (collapsedNow) "▸" else "▾"
-        controlParams?.width = if (collapsedNow) {
-            dp(48)
-        } else {
-            (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(280))
-        }
-        controlBar?.post {
-            controlParams?.let { windowManager?.updateViewLayout(controlBar, it) }
         }
     }
 
@@ -693,10 +331,6 @@ class TemplateOverlayService : Service() {
 
         guideBitmap = bitmap
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val savedPreferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val savedLayout = InterfaceLayoutProfile.read(savedPreferences)
-            ?: InterfaceLayoutProfile.readBase(savedPreferences)
-        GameUiProfile.setManualProfile(savedLayout)
         val metrics = resources.displayMetrics
         val initialRect = GameUiProfile.initialGuideRect(
             bitmap.width,
@@ -1086,7 +720,6 @@ class TemplateOverlayService : Service() {
     private fun removeWindows() {
         guideView?.let { runCatching { windowManager?.removeView(it) } }
         controlBar?.let { runCatching { windowManager?.removeView(it) } }
-        editorView?.let { runCatching { windowManager?.removeView(it) } }
         guideView = null
         controlBar = null
         guideParams = null
@@ -1100,21 +733,8 @@ class TemplateOverlayService : Service() {
         controlsRow = null
         setupStatus = null
         paletteScanButton = null
-        editorView = null
-        editorOverlayParams = null
-        editorScreenSize = null
-        editorResetProfile = null
-        editorCommittedProfile = null
-        editorUndoStack.clear()
-        editorProfile = null
-        editorTargetSpinner = null
-        editorCollapseButton = null
-        editorHeaderTitle = null
-        editorCloseButton = null
-        editorRows = null
         setupRows = null
         setupMode = false
-        editorMode = false
         automationRequested = false
         automationActive = false
         guardActive = false
@@ -1163,7 +783,6 @@ class TemplateOverlayService : Service() {
         const val EXTRA_GRID_WIDTH = "app.pix.extra.GRID_WIDTH"
         const val EXTRA_GRID_HEIGHT = "app.pix.extra.GRID_HEIGHT"
         const val EXTRA_SETUP_MODE = "app.pix.extra.SETUP_MODE"
-        const val EXTRA_EDITOR_MODE = "app.pix.extra.EDITOR_MODE"
         const val ACTION_HIDE_GUIDE = "app.pix.overlay.HIDE_GUIDE"
         const val ACTION_SHOW_GUIDE = "app.pix.overlay.SHOW_GUIDE"
         const val ACTION_EXPAND_GUIDE_FOR_VALIDATION = "app.pix.overlay.EXPAND_GUIDE_FOR_VALIDATION"
@@ -1198,219 +817,8 @@ class TemplateOverlayService : Service() {
 
         private const val CHANNEL_ID = "pix_template_overlay"
         private const val NOTIFICATION_ID = 1601
-        private const val MAX_EDITOR_UNDO = 50
         private const val SCALE_STEP_UP = 1.08f
         private const val SCALE_STEP_DOWN = 0.92f
-    }
-
-    /**
-     * A compact editing window around the selected target. It does not cover
-     * the whole display, so unrelated taps continue to reach the app below.
-     */
-    private inner class InterfaceEditorView(
-        context: android.content.Context,
-        initialProfile: InterfaceLayoutProfile,
-        initialTarget: InterfaceLayoutProfile.Target,
-        private val onProfileChanged: (
-            InterfaceLayoutProfile,
-            InterfaceLayoutProfile.Target,
-            Boolean
-        ) -> Unit
-    ) : View(context) {
-        private var profile = initialProfile
-        private var selectedTarget = initialTarget
-        private var screenSize = GameUiProfile.ScreenSize(1, 1)
-        private var frameLeft = 0
-        private var frameTop = 0
-        private var lastRawX = 0f
-        private var lastRawY = 0f
-        private var resizing = false
-        private var resizeSignX = 1f
-        private var resizeSignY = 1f
-        private var activeGesture = false
-
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x6638BDF8
-            style = Paint.Style.FILL
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.YELLOW
-            style = Paint.Style.STROKE
-            strokeWidth = dp(3).toFloat()
-        }
-        private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
-        private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = dp(12).toFloat()
-            setShadowLayer(dp(2).toFloat(), 0f, 0f, Color.BLACK)
-        }
-        private val paletteSwatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            alpha = 0xA8
-        }
-        private val gridLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xD0FFFFFF.toInt()
-            strokeWidth = dp(1).toFloat()
-        }
-
-        fun setFrame(left: Int, top: Int, size: GameUiProfile.ScreenSize) {
-            frameLeft = left
-            frameTop = top
-            screenSize = size
-            invalidate()
-        }
-
-        fun setProfile(updated: InterfaceLayoutProfile, target: InterfaceLayoutProfile.Target) {
-            profile = updated
-            selectedTarget = target
-            invalidate()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val selected = profile.rect(selectedTarget, screenSize)
-            val left = (selected.left - frameLeft).toFloat()
-            val top = (selected.top - frameTop).toFloat()
-            val right = (selected.rightExclusive - frameLeft).toFloat()
-            val bottom = (selected.bottomExclusive - frameTop).toFloat()
-            if (selectedTarget == InterfaceLayoutProfile.Target.PALETTE_GRID) {
-                drawPaletteCells(canvas, left, top, right, bottom)
-                val cellWidth = (right - left) / 4f
-                val cellHeight = (bottom - top) / 4f
-                for (column in 1..3) {
-                    val x = left + column * cellWidth
-                    canvas.drawLine(x, top, x, bottom, gridLinePaint)
-                }
-                for (row in 1..3) {
-                    val y = top + row * cellHeight
-                    canvas.drawLine(left, y, right, y, gridLinePaint)
-                }
-            } else {
-                canvas.drawRect(left, top, right, bottom, fillPaint)
-            }
-            canvas.drawRect(left, top, right, bottom, borderPaint)
-            if (selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
-                selectedTarget != InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY &&
-                selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY
-            ) {
-                val handleRadius = dp(9).toFloat()
-                listOf(left to top, right to top, left to bottom, right to bottom).forEach { (x, y) ->
-                    canvas.drawCircle(x, y, handleRadius + dp(2), borderPaint)
-                    canvas.drawCircle(x, y, handleRadius, handlePaint)
-                }
-            }
-            canvas.drawText(
-                selectedTarget.label,
-                (left + dp(3)).coerceAtLeast(dp(2).toFloat()),
-                (top - dp(6)).coerceAtLeast(dp(14).toFloat()),
-                labelPaint
-            )
-        }
-
-        private fun drawPaletteCells(
-            canvas: Canvas,
-            left: Float,
-            top: Float,
-            right: Float,
-            bottom: Float
-        ) {
-            val cellWidth = (right - left) / 4f
-            val cellHeight = (bottom - top) / 4f
-            for (row in 0 until 4) {
-                for (column in 0 until 4) {
-                    val hex = PaletteGrid.colorAt(row, column) ?: continue
-                    paletteSwatchPaint.color = Color.parseColor(hex)
-                    paletteSwatchPaint.alpha = 0xA8
-                    canvas.drawRect(
-                        left + column * cellWidth + dp(1),
-                        top + row * cellHeight + dp(1),
-                        left + (column + 1) * cellWidth - dp(1),
-                        top + (row + 1) * cellHeight - dp(1),
-                        paletteSwatchPaint
-                    )
-                }
-            }
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            val selected = profile.rect(selectedTarget, screenSize)
-            val left = (selected.left - frameLeft).toFloat()
-            val top = (selected.top - frameTop).toFloat()
-            val right = (selected.rightExclusive - frameLeft).toFloat()
-            val bottom = (selected.bottomExclusive - frameTop).toFloat()
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    val hitSlop = dp(18).toFloat()
-                    activeGesture = event.x >= left - hitSlop &&
-                        event.x <= right + hitSlop &&
-                        event.y >= top - hitSlop &&
-                        event.y <= bottom + hitSlop
-                    if (!activeGesture) return false
-                    lastRawX = event.rawX
-                    lastRawY = event.rawY
-                    val handleRadius = dp(30).toFloat()
-                    val canResize = selectedTarget != InterfaceLayoutProfile.Target.TOP_BOUNDARY &&
-                        selectedTarget != InterfaceLayoutProfile.Target.BOTTOM_BOUNDARY &&
-                        selectedTarget != InterfaceLayoutProfile.Target.LEFT_BOUNDARY
-                    val corners = listOf(
-                        Triple(left, top, -1f to -1f),
-                        Triple(right, top, 1f to -1f),
-                        Triple(left, bottom, -1f to 1f),
-                        Triple(right, bottom, 1f to 1f)
-                    )
-                    val corner = if (canResize) corners.minByOrNull { (x, y, _) ->
-                        kotlin.math.hypot((event.x - x).toDouble(), (event.y - y).toDouble())
-                    } else null
-                    resizing = corner != null && kotlin.math.hypot(
-                        (event.x - corner.first).toDouble(),
-                        (event.y - corner.second).toDouble()
-                    ) <= handleRadius
-                    if (resizing) {
-                        resizeSignX = corner!!.third.first
-                        resizeSignY = corner.third.second
-                    }
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!activeGesture) return false
-                    val dx = event.rawX - lastRawX
-                    val dy = event.rawY - lastRawY
-                    lastRawX = event.rawX
-                    lastRawY = event.rawY
-                    if (dx == 0f && dy == 0f) return true
-                    val next = if (resizing) {
-                        val scaleDelta = (
-                            dx * resizeSignX / selected.width.coerceAtLeast(1) +
-                                dy * resizeSignY / selected.height.coerceAtLeast(1)
-                            ) / 2f
-                        profile.adjusted(
-                            selectedTarget,
-                            scale = (1f + scaleDelta).coerceIn(0.75f, 1.35f)
-                        )
-                    } else {
-                        profile.adjusted(
-                            selectedTarget,
-                            moveX = dx / screenSize.width.toFloat().coerceAtLeast(1f),
-                            moveY = dy / screenSize.height.toFloat().coerceAtLeast(1f)
-                        )
-                    }.validated()
-                    profile = next
-                    onProfileChanged(next, selectedTarget, false)
-                    invalidate()
-                    return true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (activeGesture) onProfileChanged(profile, selectedTarget, true)
-                    activeGesture = false
-                    resizing = false
-                    return true
-                }
-            }
-            return false
-        }
     }
 
     private class TemplateGuideView(
