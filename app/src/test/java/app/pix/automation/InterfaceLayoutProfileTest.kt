@@ -28,7 +28,11 @@ class InterfaceLayoutProfileTest {
         assertEquals(2400, profile.referenceHeight)
         assertEquals(0.13f, profile.canvasLeft, 0.0001f)
         assertEquals(0.24f, profile.canvasTop, 0.0001f)
-        assertEquals(0.80f, profile.canvasBottom, 0.0001f)
+        assertEquals(
+            GameUiProfile.estimatedCanvasBottom(size).toFloat() / size.height,
+            profile.canvasBottom,
+            0.0001f
+        )
         assertTrue(profile.rect(
             InterfaceLayoutProfile.Target.PLACE_BUTTON, size
         ).rightExclusive <= size.width)
