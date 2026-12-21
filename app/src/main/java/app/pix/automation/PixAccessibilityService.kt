@@ -344,21 +344,38 @@ class PixAccessibilityService : AccessibilityService() {
                                 val secondIgnored = calibrationIgnoredAreas(
                                     secondSize, secondSearch, prefs
                                 )
-                                val secondLocal = BoardGridRefiner.refine(
+                                val secondDetection = BoardScaleCalibrator.detectCornerMarker(
                                     secondSearch.width,
                                     secondSearch.height,
                                     secondPixels,
                                     BoardScaleCalibrator.Bounds(
                                         0, 0, secondSearch.width, secondSearch.height
                                     ),
-                                    marker,
-                                    gridWidth,
-                                    gridHeight,
                                     secondIgnored
                                 )
-                                offsetGridRefinement(
-                                    secondLocal, secondSearch.left, secondSearch.top
-                                )
+                                val secondMarker = (secondDetection as? BoardScaleCalibrator.Detection.Found)
+                                    ?.alignment
+                                    ?.takeIf { markerEstimatesAgree(marker, it) }
+
+                                if (secondMarker == null) {
+                                    BoardGridRefiner.Refinement(null, null)
+                                } else {
+                                    val secondLocal = BoardGridRefiner.refine(
+                                        secondSearch.width,
+                                        secondSearch.height,
+                                        secondPixels,
+                                        BoardScaleCalibrator.Bounds(
+                                            0, 0, secondSearch.width, secondSearch.height
+                                        ),
+                                        secondMarker,
+                                        gridWidth,
+                                        gridHeight,
+                                        secondIgnored
+                                    )
+                                    offsetGridRefinement(
+                                        secondLocal, secondSearch.left, secondSearch.top
+                                    )
+                                }
                             } else {
                                 BoardGridRefiner.Refinement(null, null)
                             }
@@ -369,12 +386,27 @@ class PixAccessibilityService : AccessibilityService() {
                             firstRefinementOnScreen,
                             secondRefinementOnScreen
                         )
-                        finishAutomaticAlignment(refined, firstSearch)
+                        val gridXRefined = firstRefinementOnScreen.horizontal != null ||
+                            secondRefinementOnScreen.horizontal != null
+                        val gridYRefined = firstRefinementOnScreen.vertical != null ||
+                            secondRefinementOnScreen.vertical != null
+                        finishAutomaticAlignment(
+                            refined, firstSearch, gridXRefined, gridYRefined
+                        )
                     }
                 }
             }
         }
     }
+
+    private fun markerEstimatesAgree(
+        first: BoardScaleCalibrator.Alignment,
+        second: BoardScaleCalibrator.Alignment
+    ): Boolean =
+        kotlin.math.abs(first.cellWidth - second.cellWidth) <= maxOf(0.5, first.cellWidth * 0.08) &&
+            kotlin.math.abs(first.cellHeight - second.cellHeight) <= maxOf(0.5, first.cellHeight * 0.08) &&
+            kotlin.math.abs(first.leftGridLine - second.leftGridLine) <= maxOf(2.0, first.cellWidth * 0.30) &&
+            kotlin.math.abs(first.bottomGridLine - second.bottomGridLine) <= maxOf(2.0, first.cellHeight * 0.30)
 
     private fun isValidSearchArea(
         area: GameUiProfile.ScreenRect,
@@ -441,7 +473,9 @@ class PixAccessibilityService : AccessibilityService() {
 
     private fun finishAutomaticAlignment(
         alignment: BoardScaleCalibrator.Alignment,
-        search: GameUiProfile.ScreenRect
+        search: GameUiProfile.ScreenRect,
+        gridXRefined: Boolean,
+        gridYRefined: Boolean
     ) {
         if (!running || paused) return
         val left = alignment.leftGridLine.roundToInt()
@@ -482,8 +516,8 @@ class PixAccessibilityService : AccessibilityService() {
             append("${(alignment.horizontalConfidence * 100).roundToInt()}% / ")
             append("${(alignment.verticalConfidence * 100).roundToInt()}%.")
             val gridAxes = mutableListOf<String>()
-            if (alignment.horizontalConfidence > MIN_ALIGNMENT_CONFIDENCE) gridAxes += "X"
-            if (alignment.verticalConfidence > MIN_ALIGNMENT_CONFIDENCE) gridAxes += "Y"
+            if (gridXRefined) gridAxes += "X"
+            if (gridYRefined) gridAxes += "Y"
             if (gridAxes.isNotEmpty()) {
                 append(" Сетка полотна уточнила оси ")
                 append(gridAxes.joinToString("/"))
