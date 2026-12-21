@@ -23,28 +23,17 @@ data class PixelArt(
     }
 }
 
-/** Optional color diffusion for reducing visible banding in gradients. */
-enum class PaletteDithering {
-    NONE,
-    FLOYD_STEINBERG
-}
-
 object PixelArtProcessor {
     /**
      * Downsamples the original image to the requested logical grid, maps every
      * grid cell to the nearest supported game color, then enlarges it back to
      * the original dimensions without interpolation.
      */
-    fun convert(
-        source: Bitmap,
-        gridWidth: Int,
-        metric: PaletteMetric = PaletteMetric.DELTA_E_76,
-        dithering: PaletteDithering = PaletteDithering.NONE
-    ): PixelArt {
+    fun convert(source: Bitmap, gridWidth: Int): PixelArt {
         val gridHeight = checkedGridHeight(source, gridWidth)
         checkWorkingMemory(source, gridWidth, gridHeight)
 
-        val quantized = createLogicalGrid(source, gridWidth, gridHeight, metric, dithering)
+        val quantized = createLogicalGrid(source, gridWidth, gridHeight)
         val logical = quantized.bitmap
         try {
             // Filtering=false is essential: bilinear interpolation would create
@@ -62,21 +51,6 @@ object PixelArtProcessor {
         } finally {
             logical.recycle()
         }
-    }
-
-    /**
-     * Creates a small logical-grid image for comparing color-matching settings.
-     * The caller owns the returned bitmap and must recycle it when no longer used.
-     */
-    fun createLogicalPreview(
-        source: Bitmap,
-        gridWidth: Int,
-        metric: PaletteMetric,
-        dithering: PaletteDithering
-    ): Bitmap {
-        val gridHeight = checkedGridHeight(source, gridWidth)
-        checkWorkingMemory(source, gridWidth, gridHeight, includeFullResolution = false)
-        return createLogicalGrid(source, gridWidth, gridHeight, metric, dithering).bitmap
     }
 
     /**
@@ -104,14 +78,12 @@ object PixelArtProcessor {
     private fun createLogicalGrid(
         source: Bitmap,
         gridWidth: Int,
-        gridHeight: Int,
-        metric: PaletteMetric,
-        dithering: PaletteDithering
+        gridHeight: Int
     ): QuantizedGrid {
         val averageColors = sampleSourceCells(source, gridWidth, gridHeight)
-        val paletteHexByCell = quantizeGrid(
-            averageColors, gridWidth, gridHeight, metric, dithering
-        )
+        val paletteHexByCell = Array(averageColors.size) { index ->
+            PixelPalette.nearest(averageColors[index]).hex
+        }
         val paletteByHex = PixelPalette.colors.associateBy { it.hex }
         val outputPixels = IntArray(paletteHexByCell.size) { index ->
             paletteByHex.getValue(paletteHexByCell[index]).color
@@ -181,71 +153,6 @@ object PixelArtProcessor {
             }
         }
         return averages
-    }
-
-    private fun quantizeGrid(
-        averageColors: IntArray,
-        gridWidth: Int,
-        gridHeight: Int,
-        metric: PaletteMetric,
-        dithering: PaletteDithering
-    ): Array<String> {
-        val result = Array(averageColors.size) { "" }
-        if (dithering == PaletteDithering.NONE) {
-            for (index in averageColors.indices) {
-                result[index] = PixelPalette.nearest(averageColors[index], metric).hex
-            }
-            return result
-        }
-
-        // Floyd-Steinberg error diffusion. Two scanline buffers keep the memory
-        // cost independent of the total image dimensions.
-        var currentRed = FloatArray(gridWidth + 2)
-        var currentGreen = FloatArray(gridWidth + 2)
-        var currentBlue = FloatArray(gridWidth + 2)
-        var nextRed = FloatArray(gridWidth + 2)
-        var nextGreen = FloatArray(gridWidth + 2)
-        var nextBlue = FloatArray(gridWidth + 2)
-
-        for (y in 0 until gridHeight) {
-            for (x in 0 until gridWidth) {
-                val index = y * gridWidth + x
-                val errorIndex = x + 1
-                val sourceColor = averageColors[index]
-                val adjusted = Color.rgb(
-                    (Color.red(sourceColor) + currentRed[errorIndex]).roundToInt().coerceIn(0, 255),
-                    (Color.green(sourceColor) + currentGreen[errorIndex]).roundToInt().coerceIn(0, 255),
-                    (Color.blue(sourceColor) + currentBlue[errorIndex]).roundToInt().coerceIn(0, 255)
-                )
-                val selected = PixelPalette.nearest(adjusted, metric)
-                result[index] = selected.hex
-
-                val redError = Color.red(adjusted) - Color.red(selected.color)
-                val greenError = Color.green(adjusted) - Color.green(selected.color)
-                val blueError = Color.blue(adjusted) - Color.blue(selected.color)
-
-                currentRed[errorIndex + 1] += redError * (7f / 16f)
-                currentGreen[errorIndex + 1] += greenError * (7f / 16f)
-                currentBlue[errorIndex + 1] += blueError * (7f / 16f)
-
-                nextRed[errorIndex - 1] += redError * (3f / 16f)
-                nextGreen[errorIndex - 1] += greenError * (3f / 16f)
-                nextBlue[errorIndex - 1] += blueError * (3f / 16f)
-                nextRed[errorIndex] += redError * (5f / 16f)
-                nextGreen[errorIndex] += greenError * (5f / 16f)
-                nextBlue[errorIndex] += blueError * (5f / 16f)
-                nextRed[errorIndex + 1] += redError * (1f / 16f)
-                nextGreen[errorIndex + 1] += greenError * (1f / 16f)
-                nextBlue[errorIndex + 1] += blueError * (1f / 16f)
-            }
-            currentRed = nextRed
-            currentGreen = nextGreen
-            currentBlue = nextBlue
-            nextRed = FloatArray(gridWidth + 2)
-            nextGreen = FloatArray(gridWidth + 2)
-            nextBlue = FloatArray(gridWidth + 2)
-        }
-        return result
     }
 
     private fun averageSourceCellColor(
