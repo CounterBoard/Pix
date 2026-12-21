@@ -1583,6 +1583,20 @@ class PixAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun sendInterfaceSetupStatus(
+        stage: String,
+        success: Boolean,
+        message: String
+    ) {
+        sendBroadcast(
+            Intent(TemplateOverlayService.ACTION_INTERFACE_SETUP_STATUS)
+                .setPackage(packageName)
+                .putExtra(TemplateOverlayService.EXTRA_INTERFACE_STAGE, stage)
+                .putExtra(TemplateOverlayService.EXTRA_INTERFACE_SUCCESS, success)
+                .putExtra(TemplateOverlayService.EXTRA_INTERFACE_STATUS, message)
+        )
+    }
+
     private fun finishInterfaceScan(
         message: String,
         success: Boolean,
