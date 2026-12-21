@@ -1687,7 +1687,7 @@ class PixAccessibilityService : AccessibilityService() {
                 // saved it and the current screen has compatible geometry.
                 GameUiProfile.setDetectedProfile(null)
                 var detected = GameUiProfile.detectPaletteForSetup(screen)
-                val usedManualGrid = detected == null
+                val usedSavedGrid = detected == null
                 if (detected == null) {
                     GameUiProfile.setDetectedProfile(baseProfile)
                     detected = GameUiProfile.detectPaletteForSetup(screen)
@@ -1696,15 +1696,15 @@ class PixAccessibilityService : AccessibilityService() {
                     GameUiProfile.setDetectedProfile(null)
                     finishInterfaceScan(
                         "Не удалось проверить сетку 4×4. Оставьте видимыми все 16 цветов; " +
-                            "если автоопределение не справляется, откройте «Ручную настройку интерфейса», " +
-                            "передвиньте или измените сетку палитры и повторите проверку.",
+                            "если автоопределение не справляется, проверьте, что все 16 цветных прямоугольников " +
+                            "полностью видны и не перекрыты, затем повторите проверку.",
                         false,
                         "palette"
                     )
                     return@captureWithGuideHidden
                 }
 
-                val grid = if (usedManualGrid) {
+                val grid = if (usedSavedGrid) {
                     baseProfile.paletteGrid
                 } else {
                     val first = detected.center(0, 0)!!
