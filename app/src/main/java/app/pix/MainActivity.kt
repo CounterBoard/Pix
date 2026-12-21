@@ -225,7 +225,7 @@ class MainActivity : ComponentActivity() {
 
         val pixels = width.toLong() * height.toLong()
         require(pixels <= MAX_SOURCE_IMAGE_PIXELS) {
-            "Изображение слишком большое: \${width} × \${height} px. Уменьшите его размер."
+            "Изображение слишком большое: ${width} × ${height} px. Уменьшите его размер."
         }
 
         val runtime = Runtime.getRuntime()
