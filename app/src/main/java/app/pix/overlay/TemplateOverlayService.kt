@@ -24,10 +24,14 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import app.pix.automation.GameUiProfile
+import app.pix.automation.InterfaceLayoutProfile
+import app.pix.automation.NormalizedRect
 import app.pix.automation.PixAccessibilityService
 import kotlin.math.max
 import kotlin.math.min
@@ -55,6 +59,17 @@ class TemplateOverlayService : Service() {
     private var guardActive = false
     private var collapsed = false
     private var guideTemporarilyHidden = false
+    private var setupMode = false
+    private var editorMode = false
+    private var setupStatus: TextView? = null
+    private var paletteScanButton: TextView? = null
+    private var editorView: InterfaceEditorView? = null
+    private var editorProfile: InterfaceLayoutProfile? = null
+    private var editorTargetSpinner: Spinner? = null
+    private var editorTarget = InterfaceLayoutProfile.Target.TOP_BOUNDARY
+    private var editorCollapseButton: TextView? = null
+    private var editorRows: LinearLayout? = null
+    private var setupRows: LinearLayout? = null
 
     private val guideVisibilityReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -64,12 +79,21 @@ class TemplateOverlayService : Service() {
                     // while Pix checks game colors and button readiness.
                     guideTemporarilyHidden = true
                     guideView?.visibility = View.INVISIBLE
+                    if (setupMode || editorMode) {
+                        controlBar?.visibility = View.INVISIBLE
+                        editorView?.visibility = View.INVISIBLE
+                    }
                 }
                 ACTION_SHOW_GUIDE -> {
                     guideTemporarilyHidden = false
                     if (!collapsed) guideView?.visibility = View.VISIBLE
+                    if (setupMode || editorMode) {
+                        controlBar?.visibility = View.VISIBLE
+                        editorView?.visibility = if (editorMode) View.VISIBLE else View.GONE
+                    }
                 }
                 ACTION_APPLY_AUTO_ALIGNMENT -> applyAutoAlignment(intent)
+                ACTION_INTERFACE_SETUP_STATUS -> updateSetupStatus(intent)
                 ACTION_AUTOMATION_STATUS -> {
                     val message = intent.getStringExtra(EXTRA_AUTOMATION_STATUS).orEmpty()
                     automationStatus?.contentDescription = message
@@ -116,6 +140,7 @@ class TemplateOverlayService : Service() {
             addAction(ACTION_SHOW_GUIDE)
             addAction(ACTION_AUTOMATION_STATUS)
             addAction(ACTION_APPLY_AUTO_ALIGNMENT)
+            addAction(ACTION_INTERFACE_SETUP_STATUS)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(guideVisibilityReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -133,6 +158,16 @@ class TemplateOverlayService : Service() {
         }
 
         startOverlayForeground()
+        setupMode = intent?.getBooleanExtra(EXTRA_SETUP_MODE, false) == true
+        editorMode = intent?.getBooleanExtra(EXTRA_EDITOR_MODE, false) == true
+        if (setupMode) {
+            showInterfaceSetupPanel()
+            return START_NOT_STICKY
+        }
+        if (editorMode) {
+            showInterfaceEditor()
+            return START_NOT_STICKY
+        }
         val path = intent?.getStringExtra(EXTRA_IMAGE_PATH) ?: run {
             stopSelf()
             return START_NOT_STICKY
@@ -171,6 +206,313 @@ class TemplateOverlayService : Service() {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun showInterfaceSetupPanel() {
+        removeWindows()
+        setupMode = true
+        editorMode = false
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val baseReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+        val paletteReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = panelBackground()
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val collapse = control("▾", "Свернуть или развернуть мастер настройки").apply {
+            setOnClickListener {
+                val rows = setupRows ?: return@setOnClickListener
+                val hidden = rows.visibility == View.VISIBLE
+                rows.visibility = if (hidden) View.GONE else View.VISIBLE
+                text = if (hidden) "▸" else "▾"
+                val params = controlParams ?: return@setOnClickListener
+                params.width = WindowManager.LayoutParams.WRAP_CONTENT
+                windowManager?.updateViewLayout(controlBar, params)
+            }
+            setOnTouchListener(
+                CollapseDragListener(ViewConfiguration.get(this@TemplateOverlayService).scaledTouchSlop) { dx, dy ->
+                    moveSetupPanel(dx, dy)
+                }
+            )
+        }
+        header.addView(collapse, compactButtonParams())
+        header.addView(TextView(this).apply {
+            text = "Настройка интерфейса"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(6), 0, dp(6), 0)
+        }, LinearLayout.LayoutParams(0, WindowManager.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(control("×", "Закрыть мастер настройки").apply {
+            setOnClickListener { stopSelf() }
+        }, compactButtonParams())
+        panel.addView(header)
+
+        val rows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        setupRows = rows
+        rows.addView(control("1 · Проверить основной экран", "Распознать рамку Онлайн, кнопку Цвет и ПОСТАВИТЬ").apply {
+            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_BASE_INTERFACE) }
+        }, LinearLayout.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, dp(38)).apply {
+            topMargin = dp(7)
+        })
+        paletteScanButton = control("2 · Проверить открытую палитру", "Распознать и запомнить сетку 4×4").apply {
+            isEnabled = baseReady
+            alpha = if (baseReady) 1f else 0.42f
+            setOnClickListener { sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_PALETTE) }
+        }
+        rows.addView(paletteScanButton, LinearLayout.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, dp(38)
+        ).apply { topMargin = dp(5) })
+
+        setupStatus = TextView(this).apply {
+            text = when {
+                paletteReady -> "Интерфейс и палитра уже определены."
+                baseReady -> "Основной экран найден. Откройте палитру и нажмите шаг 2."
+                else -> "Откройте Pixel Battle с закрытой палитрой и выполните шаг 1."
+            }
+            textSize = 12f
+            maxLines = 4
+            setTextColor(if (paletteReady) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
+            setPadding(dp(5), dp(7), dp(5), dp(3))
+        }
+        rows.addView(setupStatus)
+        panel.addView(rows)
+
+        val params = WindowManager.LayoutParams(
+            dp(280),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
+            y = dp(100)
+        }
+        try {
+            windowManager?.addView(panel, params)
+            controlBar = panel
+            controlParams = params
+            collapseButton = collapse
+        } catch (error: Exception) {
+            Toast.makeText(this, "Не удалось открыть мастер: ${error.message}", Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
+    }
+
+    private fun showInterfaceEditor() {
+        removeWindows()
+        setupMode = false
+        editorMode = true
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        val profile = InterfaceLayoutProfile.read(preferences)
+        if (profile == null) {
+            Toast.makeText(this, "Сначала определите основной экран и откройте палитру.", Toast.LENGTH_LONG).show()
+            stopSelf()
+            return
+        }
+        editorProfile = profile
+
+        val overlay = InterfaceEditorView(this, profile, editorTarget) { updated, selected ->
+            editorProfile = updated
+            editorTarget = selected
+            updated.save(preferences)
+            editorView?.setProfile(updated, selected)
+        }
+        val overlayParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+        }
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            background = panelBackground()
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        editorCollapseButton = control("▾", "Свернуть или развернуть панель настройки").apply {
+            setOnClickListener { toggleEditorPanel() }
+            setOnTouchListener(
+                CollapseDragListener(ViewConfiguration.get(this@TemplateOverlayService).scaledTouchSlop) { dx, dy ->
+                    moveSetupPanel(dx, dy)
+                }
+            )
+        }
+        header.addView(editorCollapseButton, compactButtonParams())
+        header.addView(TextView(this).apply {
+            text = "Ручная настройка"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(6), 0, dp(6), 0)
+        }, LinearLayout.LayoutParams(0, WindowManager.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(control("×", "Сохранить настройки и закрыть редактор").apply {
+            setOnClickListener { stopSelf() }
+        }, compactButtonParams())
+        panel.addView(header)
+
+        val rows = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        editorRows = rows
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@TemplateOverlayService,
+                android.R.layout.simple_spinner_dropdown_item,
+                InterfaceLayoutProfile.Target.entries.map { it.label }
+            )
+            setSelection(InterfaceLayoutProfile.Target.entries.indexOf(editorTarget).coerceAtLeast(0))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    editorTarget = InterfaceLayoutProfile.Target.entries[position]
+                    editorView?.setProfile(editorProfile ?: return, editorTarget)
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            }
+        }
+        editorTargetSpinner = spinner
+        rows.addView(spinner, LinearLayout.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT, dp(42)
+        ).apply { topMargin = dp(5) })
+
+        val moveRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        moveRow.addView(editorAction("←") { adjustEditor(-NUDGE_STEP_X, 0f, 1f) }, compactButtonParams())
+        moveRow.addView(editorAction("↑") { adjustEditor(0f, -NUDGE_STEP_Y, 1f) }, compactButtonParams())
+        moveRow.addView(editorAction("↓") { adjustEditor(0f, NUDGE_STEP_Y, 1f) }, compactButtonParams())
+        moveRow.addView(editorAction("→") { adjustEditor(NUDGE_STEP_X, 0f, 1f) }, compactButtonParams())
+        moveRow.addView(editorAction("−") { adjustEditor(0f, 0f, EDITOR_SCALE_DOWN) }, compactButtonParams())
+        moveRow.addView(editorAction("+") { adjustEditor(0f, 0f, EDITOR_SCALE_UP) }, compactButtonParams())
+        rows.addView(moveRow)
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        actions.addView(control("Повторить авторасстановку", "Заново определить экран и границы").apply {
+            textSize = 11f
+            setOnClickListener {
+                sendAutomationCommand(PixAccessibilityService.ACTION_DETECT_BASE_INTERFACE)
+                Toast.makeText(
+                    this@TemplateOverlayService,
+                    "Автопоиск запущен. Для повторной проверки цветов затем откройте палитру.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(4) })
+        actions.addView(control("Готово", "Сохранить настройки и закрыть редактор").apply {
+            setOnClickListener { stopSelf() }
+        }, compactButtonParams())
+        rows.addView(actions)
+        rows.addView(TextView(this).apply {
+            text = "Выберите элемент и перетащите его контур на экране. Потяните за нижний правый маркер, чтобы изменить размер. Кнопки со стрелками и −/+ дают точную подстройку."
+            textSize = 11f
+            setTextColor(0xFFCBD5E1.toInt())
+            setPadding(dp(4), dp(4), dp(4), 0)
+        })
+        panel.addView(rows)
+
+        val panelParams = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels - dp(16)).coerceAtLeast(dp(280)),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(8)
+            y = dp(70)
+        }
+
+        try {
+            windowManager?.addView(overlay, overlayParams)
+            windowManager?.addView(panel, panelParams)
+            editorView = overlay
+            controlBar = panel
+            controlParams = panelParams
+            controlsRow = rows
+        } catch (error: Exception) {
+            runCatching { windowManager?.removeView(overlay) }
+            runCatching { windowManager?.removeView(panel) }
+            Toast.makeText(this, "Не удалось открыть редактор: ${error.message}", Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
+    }
+
+    private fun panelBackground() = GradientDrawable().apply {
+        setColor(0xF20E1022.toInt())
+        setStroke(dp(1), 0xFF9CA3AF.toInt())
+        cornerRadius = dp(11).toFloat()
+    }
+
+    private fun moveSetupPanel(dx: Int, dy: Int) {
+        controlParams?.let { params ->
+            params.x = (params.x + dx).coerceIn(0, resources.displayMetrics.widthPixels - dp(48))
+            params.y = (params.y + dy).coerceIn(dp(16), resources.displayMetrics.heightPixels - dp(60))
+            controlBar?.let { windowManager?.updateViewLayout(it, params) }
+        }
+    }
+
+    private fun updateSetupStatus(intent: Intent) {
+        val stage = intent.getStringExtra(EXTRA_INTERFACE_STAGE).orEmpty()
+        val success = intent.getBooleanExtra(EXTRA_INTERFACE_SUCCESS, false)
+        val message = intent.getStringExtra(EXTRA_INTERFACE_STATUS).orEmpty()
+        setupStatus?.text = message
+        setupStatus?.setTextColor(if (success) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
+        if (stage == "base" && success) {
+            paletteScanButton?.isEnabled = true
+            paletteScanButton?.alpha = 1f
+        }
+        if (stage == "palette" && success) {
+            setupStatus?.text = "$message Вернитесь в приложение Pix: теперь доступна кнопка «Показать шаблон»."
+        }
+    }
+
+    private fun editorAction(text: String, action: () -> Unit) =
+        control(text, "Подстроить выбранный элемент: $text").apply { setOnClickListener { action() } }
+
+    private fun adjustEditor(dx: Float, dy: Float, scale: Float) {
+        val updated = editorProfile?.adjusted(editorTarget, dx, dy, scale)?.validated() ?: return
+        editorProfile = updated
+        updated.save(getSharedPreferences(PREFS_NAME, MODE_PRIVATE))
+        editorView?.setProfile(updated, editorTarget)
+    }
+
+    private fun toggleEditorPanel() {
+        val rows = editorRows ?: return
+        val collapsedNow = rows.visibility == View.VISIBLE
+        rows.visibility = if (collapsedNow) View.GONE else View.VISIBLE
+        editorCollapseButton?.text = if (collapsedNow) "▸" else "▾"
+        controlBar?.post {
+            controlParams?.let { windowManager?.updateViewLayout(controlBar, it) }
         }
     }
 
@@ -584,6 +926,16 @@ class TemplateOverlayService : Service() {
         guardButton = null
         collapseButton = null
         controlsRow = null
+        setupStatus = null
+        paletteScanButton = null
+        editorView = null
+        editorProfile = null
+        editorTargetSpinner = null
+        editorCollapseButton = null
+        editorRows = null
+        setupRows = null
+        setupMode = false
+        editorMode = false
         automationRequested = false
         automationActive = false
         guardActive = false
@@ -631,10 +983,16 @@ class TemplateOverlayService : Service() {
         const val EXTRA_IMAGE_PATH = "app.pix.extra.IMAGE_PATH"
         const val EXTRA_GRID_WIDTH = "app.pix.extra.GRID_WIDTH"
         const val EXTRA_GRID_HEIGHT = "app.pix.extra.GRID_HEIGHT"
+        const val EXTRA_SETUP_MODE = "app.pix.extra.SETUP_MODE"
+        const val EXTRA_EDITOR_MODE = "app.pix.extra.EDITOR_MODE"
         const val ACTION_HIDE_GUIDE = "app.pix.overlay.HIDE_GUIDE"
         const val ACTION_SHOW_GUIDE = "app.pix.overlay.SHOW_GUIDE"
         const val ACTION_AUTOMATION_STATUS = "app.pix.overlay.AUTOMATION_STATUS"
         const val ACTION_APPLY_AUTO_ALIGNMENT = "app.pix.overlay.APPLY_AUTO_ALIGNMENT"
+        const val ACTION_INTERFACE_SETUP_STATUS = "app.pix.overlay.INTERFACE_SETUP_STATUS"
+        const val EXTRA_INTERFACE_STAGE = "app.pix.overlay.INTERFACE_STAGE"
+        const val EXTRA_INTERFACE_SUCCESS = "app.pix.overlay.INTERFACE_SUCCESS"
+        const val EXTRA_INTERFACE_STATUS = "app.pix.overlay.INTERFACE_STATUS"
         const val EXTRA_ALIGNMENT_X = "app.pix.overlay.EXTRA_ALIGNMENT_X"
         const val EXTRA_ALIGNMENT_Y = "app.pix.overlay.EXTRA_ALIGNMENT_Y"
         const val EXTRA_ALIGNMENT_WIDTH = "app.pix.overlay.EXTRA_ALIGNMENT_WIDTH"
@@ -662,6 +1020,10 @@ class TemplateOverlayService : Service() {
         private const val NOTIFICATION_ID = 1601
         private const val SCALE_STEP_UP = 1.08f
         private const val SCALE_STEP_DOWN = 0.92f
+        private const val NUDGE_STEP_X = 0.006f
+        private const val NUDGE_STEP_Y = 0.004f
+        private const val EDITOR_SCALE_UP = 1.06f
+        private const val EDITOR_SCALE_DOWN = 0.94f
     }
 
     private class TemplateGuideView(
