@@ -546,7 +546,8 @@ object GameUiProfile {
         val profile = manualProfile
         if (profile != null) {
             val rect = profile.colorButton.toPixels(size)
-            return ScreenPoint(rect.left + rect.width / 2f, rect.top + rect.height / 2f)
+            // The palette glyph is on the right side of the combined swatch/palette control.
+            return ScreenPoint(rect.left + rect.width * COLOR_GLYPH_TAP_FRACTION, rect.top + rect.height / 2f)
         }
         return ScreenPoint(size.width * COLOR_BUTTON_X_FRACTION, layout.actionBarCenterY)
     }
@@ -961,6 +962,7 @@ object GameUiProfile {
     private const val INITIAL_GUIDE_INSET_FRACTION = 0.08f
 
     private const val COLOR_BUTTON_X_FRACTION = 0.14f
+    private const val COLOR_GLYPH_TAP_FRACTION = 0.68f
     private const val COLOR_BUTTON_BORDER_LEFT_FRACTION = 0.026f
     private const val COLOR_BUTTON_BORDER_RIGHT_FRACTION = 0.185f
     private const val COLOR_BUTTON_BORDER_Y_FRACTION = 0.18f
