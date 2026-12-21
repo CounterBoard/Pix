@@ -1171,6 +1171,11 @@ class PixAccessibilityService : AccessibilityService() {
             if (!GameUiProfile.isPixelBattleScreen(screen)) {
                 screen.recycle(); pauseDrawing("Интерфейс Pixel Battle изменился или свернут. Расстановка остановлена."); return@captureWithGuideHidden
             }
+            if (refineLiveAlignment(screen, size)) {
+                screen.recycle()
+                scheduleAfterLiveAlignment()
+                return@captureWithGuideHidden
+            }
             val candidates = mutableListOf<Pair<Int, PaletteRecognition>>()
             val verifiedCorrect = mutableSetOf<Int>()
             var uncertain = 0
@@ -1266,6 +1271,11 @@ class PixAccessibilityService : AccessibilityService() {
                 val diagnostic = GameUiProfile.diagnostics(screen)
                 screen.recycle()
                 pauseDrawing("Защита не распознала Pixel Battle. $diagnostic")
+                return@captureWithGuideHidden
+            }
+            if (refineLiveAlignment(screen, size)) {
+                screen.recycle()
+                scheduleAfterLiveAlignment()
                 return@captureWithGuideHidden
             }
             if (stopAfterCurrentCell) {
@@ -1633,6 +1643,185 @@ class PixAccessibilityService : AccessibilityService() {
         nextCellRunnable = null
     }
 
+
+    /**
+     * Re-estimates the live board lattice during ordinary full-board scans.
+     * A single edge pattern is never enough to move the guide: two consecutive
+     * independent frames must agree before the update is applied.
+     */
+    private fun refineLiveAlignment(
+        screen: Bitmap,
+        size: GameUiProfile.ScreenSize
+    ): Boolean {
+        if (gridWidth < 12 || gridHeight < 12) return false
+        val search = GameUiProfile.calibrationSearchRect(size)
+        if (!isValidSearchArea(search, size)) return false
+
+        val prefs = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        val pixels = copySearchArea(screen, search)
+        val ignored = calibrationIgnoredAreas(size, search, prefs)
+        val initial = BoardScaleCalibrator.Alignment(
+            cellWidth = guideWidth.toDouble() / gridWidth,
+            cellHeight = guideHeight.toDouble() / gridHeight,
+            leftGridLine = guideX.toDouble(),
+            bottomGridLine = (guideY + guideHeight).toDouble(),
+            horizontalConfidence = 1.0,
+            verticalConfidence = 1.0
+        )
+        val local = BoardGridRefiner.refine(
+            search.width,
+            search.height,
+            pixels,
+            BoardScaleCalibrator.Bounds(0, 0, search.width, search.height),
+            initial.copy(
+                leftGridLine = initial.leftGridLine - search.left,
+                bottomGridLine = initial.bottomGridLine - search.top
+            ),
+            gridWidth,
+            gridHeight,
+            ignored
+        )
+        val refinement = offsetGridRefinement(local, search.left, search.top)
+        val xFit = refinement.horizontal?.takeIf {
+            it.confidence >= LIVE_ALIGNMENT_MIN_CONFIDENCE
+        }
+        val yFit = refinement.vertical?.takeIf {
+            it.confidence >= LIVE_ALIGNMENT_MIN_CONFIDENCE
+        }
+
+        if (xFit == null && yFit == null) {
+            adaptiveAlignmentCandidate = null
+            adaptiveAlignmentAgreement = 0
+            return false
+        }
+
+        val candidate = BoardScaleCalibrator.Alignment(
+            cellWidth = xFit?.pitch ?: initial.cellWidth,
+            cellHeight = yFit?.pitch ?: initial.cellHeight,
+            leftGridLine = xFit?.origin ?: initial.leftGridLine,
+            bottomGridLine = yFit?.origin ?: initial.bottomGridLine,
+            horizontalConfidence = xFit?.confidence ?: 0.0,
+            verticalConfidence = yFit?.confidence ?: 0.0
+        )
+        if (!candidate.cellWidth.isFinite() || !candidate.cellHeight.isFinite() ||
+            candidate.cellWidth !in LIVE_ALIGNMENT_MIN_PITCH..LIVE_ALIGNMENT_MAX_PITCH ||
+            candidate.cellHeight !in LIVE_ALIGNMENT_MIN_PITCH..LIVE_ALIGNMENT_MAX_PITCH
+        ) {
+            adaptiveAlignmentCandidate = null
+            adaptiveAlignmentAgreement = 0
+            return false
+        }
+
+        val previous = adaptiveAlignmentCandidate
+        val agrees = previous != null &&
+            axisFitsAgree(
+                previous.leftGridLine, previous.cellWidth,
+                candidate.leftGridLine, candidate.cellWidth,
+                xFit != null
+            ) &&
+            axisFitsAgree(
+                previous.bottomGridLine, previous.cellHeight,
+                candidate.bottomGridLine, candidate.cellHeight,
+                yFit != null
+            )
+
+        if (!agrees) {
+            adaptiveAlignmentCandidate = candidate
+            adaptiveAlignmentAgreement = 1
+            publishAutomationStatus(
+                "Уточняю совмещение по сетке полотна: нужно ещё одно согласованное наблюдение. " +
+                    "Изменять шаблон пока не буду."
+            )
+            return false
+        }
+
+        adaptiveAlignmentAgreement++
+        val stable = candidate
+        if (adaptiveAlignmentAgreement < LIVE_ALIGNMENT_REQUIRED_FRAMES) return false
+
+        // Apply only well-supported axes, blending the estimate gradually so
+        // small screenshot noise cannot visibly jump the whole template.
+        val nextLeft = if (xFit != null) {
+            guideX + ((stable.leftGridLine - guideX) * LIVE_ALIGNMENT_SMOOTHING).roundToInt()
+        } else guideX
+        val nextBottom = if (yFit != null) {
+            guideY + guideHeight +
+                ((stable.bottomGridLine - (guideY + guideHeight)) * LIVE_ALIGNMENT_SMOOTHING).roundToInt()
+        } else guideY + guideHeight
+        val nextWidth = if (xFit != null) {
+            (stable.cellWidth * gridWidth).roundToInt()
+        } else guideWidth
+        val nextHeight = if (yFit != null) {
+            (stable.cellHeight * gridHeight).roundToInt()
+        } else guideHeight
+        val nextTop = nextBottom - nextHeight
+
+        val fitsBoard = nextWidth > 0 && nextHeight > 0 &&
+            nextLeft >= search.left &&
+            nextLeft + nextWidth <= search.left + search.width &&
+            nextTop >= search.top &&
+            nextBottom <= search.top + search.height
+        if (!fitsBoard) {
+            adaptiveAlignmentCandidate = null
+            adaptiveAlignmentAgreement = 0
+            publishAutomationStatus(
+                "Сетка полотна дала координаты за пределами видимой области. " +
+                    "Сохраняю предыдущее совмещение."
+            )
+            return false
+        }
+
+        val meaningfulChange =
+            kotlin.math.abs(nextLeft - guideX) >= LIVE_ALIGNMENT_MIN_PIXEL_CHANGE ||
+                kotlin.math.abs(nextTop - guideY) >= LIVE_ALIGNMENT_MIN_PIXEL_CHANGE ||
+                kotlin.math.abs(nextWidth - guideWidth) >= LIVE_ALIGNMENT_MIN_PIXEL_CHANGE ||
+                kotlin.math.abs(nextHeight - guideHeight) >= LIVE_ALIGNMENT_MIN_PIXEL_CHANGE
+
+        adaptiveAlignmentCandidate = candidate
+        if (!meaningfulChange) return false
+
+        guideX = nextLeft
+        guideY = nextTop
+        guideWidth = nextWidth
+        guideHeight = nextHeight
+        sendAlignmentToOverlay(guideX, guideY, guideWidth, guideHeight)
+
+        publishAutomationStatus(
+            "Шаблон дополнительно подстроен по сетке полотна. " +
+                "Клетка: \${String.format(java.util.Locale.US, "%.2f × %.2f", guideWidth.toDouble() / gridWidth, guideHeight.toDouble() / gridHeight)} px. " +
+                "Продолжаю проверку с уточнёнными координатами."
+        )
+        return true
+    }
+
+    private fun axisFitsAgree(
+        firstOrigin: Double,
+        firstPitch: Double,
+        secondOrigin: Double,
+        secondPitch: Double,
+        axisObserved: Boolean
+    ): Boolean {
+        if (!axisObserved) return true
+        val pitchTolerance = maxOf(
+            LIVE_ALIGNMENT_PITCH_ABSOLUTE_TOLERANCE,
+            firstPitch * LIVE_ALIGNMENT_PITCH_RELATIVE_TOLERANCE
+        )
+        val originTolerance = maxOf(
+            LIVE_ALIGNMENT_ORIGIN_ABSOLUTE_TOLERANCE,
+            firstPitch * LIVE_ALIGNMENT_ORIGIN_RELATIVE_TOLERANCE
+        )
+        return kotlin.math.abs(firstPitch - secondPitch) <= pitchTolerance &&
+            kotlin.math.abs(firstOrigin - secondOrigin) <= originTolerance
+    }
+
+    private fun scheduleAfterLiveAlignment() {
+        cancelNext()
+        nextCellRunnable = Runnable {
+            nextCellRunnable = null
+            processNextCell()
+        }.also { handler.postDelayed(it, LIVE_ALIGNMENT_LAYOUT_SETTLE_MS) }
+    }
+
     private fun progressPercent(): Int {
         val total = gridWidth * gridHeight
         if (total <= 0) return 0
@@ -1697,6 +1886,17 @@ class PixAccessibilityService : AccessibilityService() {
         private const val MIN_ALIGNMENT_CONFIDENCE = 0.65
         private const val START_AFTER_ALIGNMENT_DELAY_MS = 350L
         private const val GUARD_IDLE_RECHECK_DELAY_MS = 2_500L
+        private const val LIVE_ALIGNMENT_MIN_CONFIDENCE = 0.28
+        private const val LIVE_ALIGNMENT_REQUIRED_FRAMES = 2
+        private const val LIVE_ALIGNMENT_SMOOTHING = 0.65
+        private const val LIVE_ALIGNMENT_MIN_PIXEL_CHANGE = 1
+        private const val LIVE_ALIGNMENT_MIN_PITCH = 2.0
+        private const val LIVE_ALIGNMENT_MAX_PITCH = 120.0
+        private const val LIVE_ALIGNMENT_PITCH_ABSOLUTE_TOLERANCE = 0.45
+        private const val LIVE_ALIGNMENT_PITCH_RELATIVE_TOLERANCE = 0.035
+        private const val LIVE_ALIGNMENT_ORIGIN_ABSOLUTE_TOLERANCE = 1.25
+        private const val LIVE_ALIGNMENT_ORIGIN_RELATIVE_TOLERANCE = 0.10
+        private const val LIVE_ALIGNMENT_LAYOUT_SETTLE_MS = 300L
     }
 
     private enum class CellPhase(val value: Int) {
