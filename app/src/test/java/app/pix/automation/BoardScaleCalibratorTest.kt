@@ -34,6 +34,26 @@ class BoardScaleCalibratorTest {
     }
 
     @Test
+    fun refinesTranslatedFractionalMarkerFromAllNineCellCenters() {
+        val image = markerImage(7.3, originX = 73, originY = 91)
+        val result = detect(image)
+        assertTrue("Expected a translated fractional-pitch L marker, got $result",
+            result is BoardScaleCalibrator.Detection.Found)
+
+        val alignment = (result as BoardScaleCalibrator.Detection.Found).alignment
+        assertEquals(7.3, alignment.cellWidth, 0.35)
+        assertEquals(7.3, alignment.cellHeight, 0.35)
+        assertEquals(73.0, alignment.leftGridLine, 0.45)
+        assertEquals(91.0 + 5.0 * 7.3, alignment.bottomGridLine, 0.45)
+    }
+
+    @Test
+    fun rejectsMarkerWhenAnEmptyCellContainsSameColorNoise() {
+        val image = markerImage(8.0, fillOneEmptyCell = true)
+        assertEquals(BoardScaleCalibrator.Detection.NotFound, detect(image))
+    }
+
+    @Test
     fun detectsVerySmallTwoPixelCells() {
         val image = markerImage(2.0)
         val result = detect(image)
@@ -118,13 +138,14 @@ class BoardScaleCalibratorTest {
         gap: Int = 0,
         darkenBottomLeftCell: Boolean = false,
         fillFullBlock: Boolean = false,
-        omitOneMarkerCell: Boolean = false
+        omitOneMarkerCell: Boolean = false,
+        originX: Int = 40,
+        originY: Int = 40,
+        fillOneEmptyCell: Boolean = false
     ): SyntheticImage {
         val width = 260
         val height = 260
         val pixels = IntArray(width * height) { 0xFF070710.toInt() }
-        val originX = 40
-        val originY = 40
         val cellWidth = pitch - gap
         val cellHeight = pitch - gap
         val cells = mutableListOf<Pair<Int, Int>>()
@@ -137,6 +158,7 @@ class BoardScaleCalibratorTest {
         }
 
         if (omitOneMarkerCell && cells.isNotEmpty()) cells.removeAt(1)
+        if (fillOneEmptyCell) cells += 2 to 2
 
         for ((column, row) in cells) {
             val left = originX + floor(column * pitch).toInt()
