@@ -224,7 +224,7 @@ object PixelArtProcessor {
     ) {
         val sourcePixels = source.width.toLong() * source.height
         require(sourcePixels <= MAX_SOURCE_PIXELS) {
-            "Изображение слишком большое (\${source.width} × \${source.height}). Уменьшите его размер перед подготовкой шаблона."
+            "Изображение слишком большое (${source.width} × ${source.height}). Уменьшите его размер перед подготовкой шаблона."
         }
         val logicalBytes = gridWidth.toLong() * gridHeight * 4L
         val outputBytes = if (includeFullResolution) sourcePixels * 4L else 0L
