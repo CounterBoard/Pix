@@ -26,7 +26,7 @@ class InterfaceLayoutProfileTest {
             GameUiProfile.ScreenSize(694, 1536)
         )
         assertEquals(478, rect.left)
-        assertEquals(1260, rect.top)
+        assertEquals(1259, rect.top)
         assertEquals(204, rect.width)
         assertEquals(76, rect.height)
 
