@@ -297,11 +297,18 @@ data class NormalizedRect(
     }
 
     fun clamped(): NormalizedRect {
-        val l = left.coerceIn(0f, 0.999f)
-        val t = top.coerceIn(0f, 0.999f)
-        val r = right.coerceIn(l + MIN_RECT_SIZE, 1f)
-        val b = bottom.coerceIn(t + MIN_RECT_SIZE, 1f)
-        return NormalizedRect(l, t, r, b)
+        // Clamp the rectangle as a unit so the minimum dimensions remain
+        // possible even when a drag moves a handle beyond the screen edge.
+        val safeWidth = width.coerceIn(MIN_RECT_SIZE, 1f)
+        val safeHeight = height.coerceIn(MIN_RECT_SIZE, 1f)
+        val l = left.coerceIn(0f, 1f - safeWidth)
+        val t = top.coerceIn(0f, 1f - safeHeight)
+        return NormalizedRect(
+            l,
+            t,
+            l + safeWidth,
+            t + safeHeight
+        )
     }
 
     fun clampedInside(parent: NormalizedRect): NormalizedRect {
