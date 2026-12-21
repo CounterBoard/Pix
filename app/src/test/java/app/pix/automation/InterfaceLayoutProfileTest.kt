@@ -116,6 +116,40 @@ class InterfaceLayoutProfileTest {
     }
 
     @Test
+    fun resettingOneTargetRestoresOnlyThatTargetFromTheEditorBaseline() {
+        val baseline = profile()
+        val changed = baseline
+            .adjusted(InterfaceLayoutProfile.Target.COLOR_BUTTON, moveX = 0.03f, moveY = 0.02f)
+            .adjusted(InterfaceLayoutProfile.Target.PALETTE_GRID, scale = 1.2f)
+
+        val reset = changed.resetTarget(InterfaceLayoutProfile.Target.COLOR_BUTTON, baseline)
+
+        assertEquals(baseline.colorButton, reset.colorButton)
+        assertEquals(changed.paletteGrid, reset.paletteGrid)
+        assertEquals(changed.placeButton, reset.placeButton)
+    }
+
+    @Test
+    fun resettingPlaceButtonAlsoRestoresItsRedProbe() {
+        val baseline = profile()
+        val changed = baseline.adjusted(
+            InterfaceLayoutProfile.Target.PLACE_BUTTON,
+            moveX = -0.02f,
+            moveY = 0.01f,
+            scale = 1.1f
+        )
+
+        val reset = changed.resetTarget(InterfaceLayoutProfile.Target.PLACE_BUTTON, baseline)
+
+        assertEquals(baseline.validated().placeButton, reset.placeButton)
+        val expectedProbe = baseline.validated().placeRedProbe
+        assertEquals(expectedProbe.left, reset.placeRedProbe.left, 0.0001f)
+        assertEquals(expectedProbe.top, reset.placeRedProbe.top, 0.0001f)
+        assertEquals(expectedProbe.right, reset.placeRedProbe.right, 0.0001f)
+        assertEquals(expectedProbe.bottom, reset.placeRedProbe.bottom, 0.0001f)
+    }
+
+    @Test
     fun boundaryChangesAreClampedAndRemainOrdered() {
         val original = profile()
         val top = original.adjusted(
@@ -133,5 +167,19 @@ class InterfaceLayoutProfileTest {
             moveX = 0.5f
         )
         assertTrue(left.canvasLeft in 0.06f..0.30f)
+    }
+
+    @Test
+    fun resettingCanvasBoundaryDoesNotResetOtherTargets() {
+        val baseline = profile()
+        val changed = baseline
+            .adjusted(InterfaceLayoutProfile.Target.TOP_BOUNDARY, moveY = 0.03f)
+            .adjusted(InterfaceLayoutProfile.Target.COLOR_BUTTON, moveX = 0.02f)
+
+        val reset = changed.resetTarget(InterfaceLayoutProfile.Target.TOP_BOUNDARY, baseline)
+
+        assertEquals(baseline.canvasTop, reset.canvasTop, 0.0001f)
+        assertEquals(changed.colorButton, reset.colorButton)
+        assertEquals(changed.placeButton, reset.placeButton)
     }
 }
