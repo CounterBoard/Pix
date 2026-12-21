@@ -33,6 +33,8 @@ class PixAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var commandReceiverRegistered = false
     private var running = false
+    // Invalidates delayed screenshot/gesture callbacks after stop, pause or a new run.
+    private var automationSessionId = 0L
     private var paused = false
     private var alignmentInProgress = false
     private var startAfterAlignment = false
@@ -227,6 +229,7 @@ class PixAccessibilityService : AccessibilityService() {
             return
         }
 
+        automationSessionId++
         running = true
         paused = false
         alignmentInProgress = true
@@ -453,6 +456,7 @@ class PixAccessibilityService : AccessibilityService() {
         if (currentPhase != CellPhase.CHECK_CELL && pendingTargetHex.isNullOrBlank()) {
             currentPhase = CellPhase.CHECK_CELL
         }
+        automationSessionId++
         running = true
         paused = false
         automationDrawing = currentPhase != CellPhase.CHECK_CELL
@@ -819,14 +823,22 @@ class PixAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun waitForPlaceButtonReady(observedBusy: Boolean, polls: Int) {
-        if (!running || paused) return
+    private fun waitForPlaceButtonReady(
+        observedBusy: Boolean,
+        polls: Int,
+        sessionId: Long = automationSessionId
+    ) {
+        if (!running || paused || sessionId != automationSessionId) return
         if (polls >= MAX_PLACE_BUTTON_POLLS) {
             pauseDrawing("Кнопка «ПОСТАВИТЬ» не вернулась к активному цвету #E50914. Проверьте Pixel Battle и нажмите ▶ для повтора.")
             return
         }
 
         captureWithGuideHidden { screen ->
+            if (!running || paused || sessionId != automationSessionId) {
+                screen.recycle()
+                return@captureWithGuideHidden
+            }
             val isReady = GameUiProfile.placeButtonReady(screen)
             screen.recycle()
 
@@ -834,7 +846,7 @@ class PixAccessibilityService : AccessibilityService() {
                 !isReady -> {
                     if (polls % 5 == 0) toast("Pixel Battle обрабатывает пиксель. Жду кнопку «ПОСТАВИТЬ»…")
                     handler.postDelayed({
-                        waitForPlaceButtonReady(observedBusy = true, polls = polls + 1)
+                        waitForPlaceButtonReady(observedBusy = true, polls = polls + 1, sessionId = sessionId)
                     }, PLACE_BUTTON_POLL_INTERVAL_MS)
                 }
                 observedBusy -> {
@@ -845,7 +857,7 @@ class PixAccessibilityService : AccessibilityService() {
                     // A very fast response may complete between two captures.
                     // Require observing the busy state to avoid double placing.
                     handler.postDelayed({
-                        waitForPlaceButtonReady(observedBusy = false, polls = polls + 1)
+                        waitForPlaceButtonReady(observedBusy = false, polls = polls + 1, sessionId = sessionId)
                     }, PLACE_BUTTON_POLL_INTERVAL_MS)
                 }
             }
@@ -1311,7 +1323,25 @@ class PixAccessibilityService : AccessibilityService() {
         val center = cellCenter(cellX, cellY)
         val centerX = center.x.roundToInt().coerceIn(0, bitmap.width - 1)
         val centerY = center.y.roundToInt().coerceIn(0, bitmap.height - 1)
-        return BoardColorRecognition.recognize(sampleAt(bitmap, centerX, centerY))
+
+        // Sample the center and four diagonal interior points. Keep the
+        // offsets conservative so grid lines and neighbouring cells are not
+        // sampled; for tiny cells the points naturally collapse to center.
+        val pitchX = guideWidth.toDouble() / gridWidth.coerceAtLeast(1)
+        val pitchY = guideHeight.toDouble() / gridHeight.coerceAtLeast(1)
+        val offsetX = if (pitchX >= 4.0) (pitchX * 0.22).roundToInt().coerceAtLeast(1) else 0
+        val offsetY = if (pitchY >= 4.0) (pitchY * 0.22).roundToInt().coerceAtLeast(1) else 0
+        val points = listOf(
+            centerX to centerY,
+            (centerX - offsetX) to (centerY - offsetY),
+            (centerX + offsetX) to (centerY - offsetY),
+            (centerX - offsetX) to (centerY + offsetY),
+            (centerX + offsetX) to (centerY + offsetY)
+        )
+        val samples = points.map { (x, y) ->
+            sampleAt(bitmap, x.coerceIn(0, bitmap.width - 1), y.coerceIn(0, bitmap.height - 1))
+        }
+        return BoardColorRecognition.recognize(samples)
     }
 
     private fun sampleAt(bitmap: Bitmap, x: Int, y: Int): app.pix.model.RgbSample {
@@ -1324,6 +1354,7 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     private fun pauseDrawing(message: String) {
+        automationSessionId++
         running = false
         paused = true
         alignmentInProgress = false
@@ -1340,6 +1371,7 @@ class PixAccessibilityService : AccessibilityService() {
     }
 
     private fun stopDrawing() {
+        automationSessionId++
         running = false
         paused = false
         alignmentInProgress = false
