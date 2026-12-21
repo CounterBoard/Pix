@@ -355,7 +355,10 @@ class PixAccessibilityService : AccessibilityService() {
                                 )
                                 val secondMarker = (secondDetection as? BoardScaleCalibrator.Detection.Found)
                                     ?.alignment
-                                    ?.takeIf { markerEstimatesAgree(marker, it) }
+                                    ?.takeIf {
+                                        minOf(it.horizontalConfidence, it.verticalConfidence) >= MIN_ALIGNMENT_CONFIDENCE &&
+                                            markerEstimatesAgree(marker, it)
+                                    }
 
                                 if (secondMarker == null) {
                                     BoardGridRefiner.Refinement(null, null)
@@ -572,6 +575,8 @@ class PixAccessibilityService : AccessibilityService() {
         }
         automationRequested = true
         automationDrawing = false
+        adaptiveAlignmentCandidate = null
+        adaptiveAlignmentAgreement = 0
 
         val prefs = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
         if (!prefs.getBoolean(TemplateOverlayService.KEY_LOCKED, false)) {
@@ -942,7 +947,9 @@ class PixAccessibilityService : AccessibilityService() {
                         saveProgressState()
                         closePaletteIfNeededThenPlace(size)
                     } else {
-                        pauseDrawing("Палитра закрыта неожиданно. Проверьте игру и нажмите ▶.")
+                        currentPhase = CellPhase.COLOR_CHOSEN
+                        saveProgressState()
+                        closePaletteIfNeededThenPlace(size)
                     }
                 }
                 CellPhase.COLOR_CHOSEN -> closePaletteIfNeededThenPlace(size)
