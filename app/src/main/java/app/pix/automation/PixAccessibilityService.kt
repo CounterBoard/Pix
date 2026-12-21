@@ -340,6 +340,7 @@ class PixAccessibilityService : AccessibilityService() {
                             secondScreen.width, secondScreen.height
                         )
                         val secondSearch = GameUiProfile.calibrationSearchRect(secondSize)
+                        var secondMarkerConfirmed = false
                         val secondRefinementOnScreen =
                             if (secondSize == firstSize &&
                                 secondSearch.left == firstSearch.left &&
@@ -366,6 +367,7 @@ class PixAccessibilityService : AccessibilityService() {
                                         minOf(it.horizontalConfidence, it.verticalConfidence) >= MIN_ALIGNMENT_CONFIDENCE &&
                                             markerEstimatesAgree(marker, it)
                                     }
+                                secondMarkerConfirmed = secondMarker != null
 
                                 if (secondMarker == null) {
                                     BoardGridRefiner.Refinement(null, null)
@@ -390,6 +392,14 @@ class PixAccessibilityService : AccessibilityService() {
                                 BoardGridRefiner.Refinement(null, null)
                             }
                         secondScreen.recycle()
+
+                        if (!secondMarkerConfirmed) {
+                            failAutomaticAlignment(
+                                "Повторный снимок не подтвердил положение L-образного маркера. " +
+                                    "Сетка при этом не обязательна: проверьте, что все 9 клеток узора видны, и повторите."
+                            )
+                            return@second
+                        }
 
                         val refined = BoardGridRefiner.combine(
                             markerOnScreen,
@@ -512,16 +522,9 @@ class PixAccessibilityService : AccessibilityService() {
             )
             return
         }
-        if (gridWidth < 12 || gridHeight < 12) {
-            failAutomaticAlignment(
-                "Для строгой проверки сетки нужно не менее 12 столбцов и 12 строк шаблона. " +
-                    "Увеличьте разрешение пиксельарта и повторите калибровку."
-            )
-            return
-        }
-
-        // Apply provisionally, then verify the visible guide against independent
-        // canvas evidence outside the guide rectangle. The result is not final yet.
+        // Apply provisionally, then take a separate visible-guide screenshot.
+        // Grid lines outside the guide are supplemental evidence only; the two
+        // hidden-guide marker captures remain the primary independent check.
         alignmentRollback = AlignmentGeometry(guideX, guideY, guideWidth, guideHeight)
         guideX = left
         guideY = top
@@ -529,8 +532,8 @@ class PixAccessibilityService : AccessibilityService() {
         guideHeight = height
         sendAlignmentToOverlay(left, top, width, height)
         publishAutomationStatus(
-            "Предварительное совмещение применено. Проверяю шаблон отдельным контрольным снимком " +
-                "с видимым наложением; без подтверждения обеих осей результат не приму."
+            "Предварительное совмещение применено. Выполняю отдельный контрольный снимок; " +
+                "линии сетки используются только как дополнительная проверка."
         )
 
         captureWithGuideVisible { validationScreen ->
@@ -589,7 +592,7 @@ class PixAccessibilityService : AccessibilityService() {
             if (!verdict.accepted) {
                 failAutomaticAlignment(
                     "Контрольная проверка не подтвердила точное совмещение: ${verdict.reason} " +
-                        "Шаблон возвращён к прежнему положению. Проверьте маркер и видимые участки сетки, затем повторите."
+                        "Шаблон возвращён к прежнему положению. Проверьте маркер и повторите калибровку."
                 )
                 return@captureWithGuideVisible
             }
@@ -597,8 +600,13 @@ class PixAccessibilityService : AccessibilityService() {
             alignmentRollback = null
             completeAutomaticAlignment(
                 alignment, gridXRefined, gridYRefined,
-                "Контрольный снимок с видимым шаблоном подтвердил обе оси: " +
-                    "ошибка шага X/Y ${String.format(java.util.Locale.US, "%.2f/%.2f", verdict.horizontalPitchError, verdict.verticalPitchError)} px."
+                verdict.reason + if (verdict.horizontalPitchError != null && verdict.verticalPitchError != null) {
+                    " Ошибка шага X/Y " +
+                        String.format(java.util.Locale.US, "%.2f/%.2f", verdict.horizontalPitchError, verdict.verticalPitchError) +
+                        " px."
+                } else {
+                    ""
+                }
             )
         }
     }
