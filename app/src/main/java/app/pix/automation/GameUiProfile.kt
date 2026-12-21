@@ -142,7 +142,7 @@ object GameUiProfile {
         val hud = detectedHudRect?.takeIf {
             it.left >= 0 && it.top >= 0 && it.width > 0 && it.height > 0 &&
                 it.rightExclusive <= width && it.bottomExclusive <= height &&
-                it.left < boardRectRight(width) && it.bottomExclusive <= actionBarTopY
+                it.left < right && it.bottomExclusive <= actionBarTopY
         } ?: fallbackHud
         return ScreenLayout(
             size = size,
@@ -704,8 +704,6 @@ object GameUiProfile {
     private const val HUD_SCAN_RIGHT_FRACTION = 0.90f
     private const val HUD_SCAN_TOP_OFFSET = 0.08f
     private const val HUD_SCAN_BOTTOM_OFFSET = 0.005f
-    private const val HUD_SCAN_TOP_OFFSET = 0.08f
-    private const val HUD_MID_OFFSET_FRACTION = 0.035f
     private const val HUD_MIN_LINE_WIDTH_FRACTION = 0.30f
     private const val HUD_MIN_HEIGHT_FRACTION = 0.025f
     private const val HUD_MAX_HEIGHT_FRACTION = 0.06f
