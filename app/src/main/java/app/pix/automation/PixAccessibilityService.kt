@@ -512,6 +512,13 @@ class PixAccessibilityService : AccessibilityService() {
             )
             return
         }
+        if (gridWidth < 12 || gridHeight < 12) {
+            failAutomaticAlignment(
+                "Для строгой проверки сетки нужно не менее 12 столбцов и 12 строк шаблона. " +
+                    "Увеличьте разрешение пиксельарта и повторите калибровку."
+            )
+            return
+        }
 
         // Apply provisionally, then verify the visible guide against independent
         // canvas evidence outside the guide rectangle. The result is not final yet.
