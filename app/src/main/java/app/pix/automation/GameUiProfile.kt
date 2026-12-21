@@ -705,7 +705,9 @@ object GameUiProfile {
                 centers += ScreenPoint(x, y)
             }
         }
-        if (matches < MIN_SWATCH_MATCHES) return null
+        // Manual placement is a precise rectangle, so require 15 of 16
+        // swatch centers to agree before accepting it as a valid palette.
+        if (matches < MIN_MANUAL_SWATCH_MATCHES) return null
         return PaletteGridLayout(size, centers, rect.height / 4f)
     }
 
