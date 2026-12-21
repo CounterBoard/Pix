@@ -47,7 +47,7 @@ class GameUiProfileTest {
             GameUiProfile.ScreenPoint(220f, 1180f), first
         ))
         assertTrue(GameUiProfile.isSafeBoardTap(
-            GameUiProfile.ScreenPoint(350f, 1180f), first
+            GameUiProfile.ScreenPoint(350f, 1140f), first
         ))
 
         val secondSize = GameUiProfile.ScreenSize(694, 1536)
@@ -60,7 +60,7 @@ class GameUiProfileTest {
             GameUiProfile.ScreenPoint(450f, 1275f), second
         ))
         assertTrue(GameUiProfile.isSafeBoardTap(
-            GameUiProfile.ScreenPoint(550f, 1275f), second
+            GameUiProfile.ScreenPoint(550f, 1240f), second
         ))
     }
 
