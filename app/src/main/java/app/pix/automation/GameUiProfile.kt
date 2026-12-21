@@ -184,13 +184,33 @@ object GameUiProfile {
      */
     private fun findOnlineCounterRect(bitmap: Bitmap, headerDividerY: Int): ScreenRect? {
         val width = bitmap.width
-        val height = bitmap.height
-        val xStart = (width * ONLINE_SCAN_LEFT_FRACTION).roundToInt()
-        val xEnd = (width * ONLINE_SCAN_RIGHT_FRACTION).roundToInt()
+        val rowPixels = IntArray(width)
+        return detectOnlineCounterRect(
+            ScreenSize(width, bitmap.height),
+            headerDividerY,
+            readRow = { y, destination ->
+                bitmap.getPixels(destination, 0, width, 0, y, width, 1)
+            },
+            readPixel = { x, y -> bitmap.getPixel(x, y) }
+        )
+    }
+
+    /** Pure detector core; row and point readers are injected for deterministic JVM tests. */
+    internal fun detectOnlineCounterRect(
+        size: ScreenSize,
+        headerDividerY: Int,
+        readRow: (y: Int, destination: IntArray) -> Unit,
+        readPixel: (x: Int, y: Int) -> Int
+    ): ScreenRect? {
+        val width = size.width
+        val height = size.height
+        if (width <= 0 || height <= 0) return null
+        val xStart = (width * ONLINE_SCAN_LEFT_FRACTION).roundToInt().coerceIn(0, width - 1)
+        val xEnd = (width * ONLINE_SCAN_RIGHT_FRACTION).roundToInt().coerceIn(xStart, width - 1)
         val yStart = (headerDividerY + height * ONLINE_SCAN_TOP_OFFSET).roundToInt()
-            .coerceAtLeast(0)
+            .coerceIn(0, height - 1)
         val yEnd = (headerDividerY + height * ONLINE_SCAN_BOTTOM_OFFSET).roundToInt()
-            .coerceAtMost(height - 1)
+            .coerceIn(yStart, height - 1)
 
         data class Edge(val y: Int, val left: Int, val right: Int) {
             val width: Int get() = right - left + 1
@@ -199,15 +219,13 @@ object GameUiProfile {
         val rows = mutableListOf<Edge>()
         val pixels = IntArray(width)
         for (y in yStart..yEnd) {
-            bitmap.getPixels(pixels, 0, width, 0, y, width, 1)
+            readRow(y, pixels)
             var runStart = -1
             var longestStart = -1
             var longestEnd = -1
             for (x in xStart..xEnd) {
                 val pixel = pixels[x]
-                val bright = Color.red(pixel) >= LINE_BRIGHTNESS &&
-                    Color.green(pixel) >= LINE_BRIGHTNESS &&
-                    Color.blue(pixel) >= LINE_BRIGHTNESS
+                val bright = isBrightPixel(pixel)
                 if (bright && runStart < 0) runStart = x
                 if (!bright && runStart >= 0) {
                     if (longestStart < 0 || x - runStart > longestEnd - longestStart + 1) {
@@ -267,13 +285,14 @@ object GameUiProfile {
                 if (edgeDelta > width * ONLINE_EDGE_PAIR_TOLERANCE) continue
                 val middleX = (top.left + top.right) / 2
                 if (middleX < width * 0.72f) continue
-                // The rectangle has visible vertical strokes along both sides.
+
+                // Verify both vertical sides, not only the two horizontal strokes.
                 var verticalMatches = 0
                 val sampleStep = maxOf(1, gap / 9)
                 for (offset in 0..gap step sampleStep) {
                     val y = (top.y + offset).coerceAtMost(bottom.y)
-                    val leftPixel = bitmap.getPixel(top.left.coerceIn(0, width - 1), y)
-                    val rightPixel = bitmap.getPixel(top.right.coerceIn(0, width - 1), y)
+                    val leftPixel = readPixel(top.left.coerceIn(0, width - 1), y)
+                    val rightPixel = readPixel(top.right.coerceIn(0, width - 1), y)
                     if (isBrightPixel(leftPixel)) verticalMatches++
                     if (isBrightPixel(rightPixel)) verticalMatches++
                 }
