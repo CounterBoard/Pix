@@ -362,9 +362,9 @@ class TemplateOverlayService : Service() {
 
         val message = String.format(
             java.util.Locale.US,
-            "Опорная точка — нижний левый угол маркера.\\nКоординаты: X %d px, Y %d px.\\n" +
-                "Размер клетки: %.2f × %.2f px.\\nРазмер шаблона: %d × %d px.\\n" +
-                "Уверенность распознавания: X %.0f%%, Y %.0f%%.\\n\\nПрименить это совмещение?",
+            "Опорная точка — нижний левый угол маркера.\nКоординаты: X %d px, Y %d px.\n" +
+                "Размер клетки: %.2f × %.2f px.\nРазмер шаблона: %d × %d px.\n" +
+                "Уверенность распознавания: X %.0f%%, Y %.0f%%.\n\nПрименить это совмещение?",
             x, y + height, cellWidth, cellHeight, width, height,
             confidenceX * 100.0, confidenceY * 100.0
         )
