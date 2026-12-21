@@ -15,49 +15,74 @@ class BoardAlignmentValidatorTest {
     )
 
     @Test
-    fun acceptsOnlyTightlyMatchingIndependentGridOnBothAxes() {
+    fun acceptsMatchingIndependentGridOnBothAxes() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
                 horizontal = BoardGridRefiner.AxisFit(40.2, 8.1, 0.82, 18),
                 vertical = BoardGridRefiner.AxisFit(299.8, 6.95, 0.79, 17)
-            )
+            ),
+            markerIndependentlyConfirmed = true
         )
         assertTrue(result.reason, result.accepted)
     }
 
     @Test
-    fun rejectsWhenOneAxisCannotBeIndependentlyObserved() {
+    fun acceptsWhenVerticalGridBoundariesAreNotVisible() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
-                horizontal = BoardGridRefiner.AxisFit(40.0, 8.0, 0.9, 20),
+                horizontal = BoardGridRefiner.AxisFit(40.2, 8.1, 0.82, 18),
                 vertical = null
-            )
+            ),
+            markerIndependentlyConfirmed = true
+        )
+        assertTrue(result.reason, result.accepted)
+    }
+
+    @Test
+    fun acceptsWhenGridIsNotVisibleAtCurrentZoom() {
+        val result = BoardAlignmentValidator.validate(
+            expected,
+            BoardGridRefiner.Refinement(null, null),
+            markerIndependentlyConfirmed = true
+        )
+        assertTrue(result.reason, result.accepted)
+        assertTrue(result.reason.contains("Сетка неразличима"))
+    }
+
+    @Test
+    fun rejectsWhenMarkerWasNotIndependentlyConfirmed() {
+        val result = BoardAlignmentValidator.validate(
+            expected,
+            BoardGridRefiner.Refinement(null, null),
+            markerIndependentlyConfirmed = false
         )
         assertFalse(result.accepted)
     }
 
     @Test
-    fun rejectsLowConfidenceEvenWhenGeometryLooksClose() {
+    fun rejectsLowConfidenceWhenAnAxisWasObserved() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
                 horizontal = BoardGridRefiner.AxisFit(40.0, 8.0, 0.54, 20),
-                vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.9, 20)
-            )
+                vertical = null
+            ),
+            markerIndependentlyConfirmed = true
         )
         assertFalse(result.accepted)
     }
 
     @Test
-    fun rejectsSmallPitchErrorThatWouldCompoundAcrossTheTemplate() {
+    fun rejectsPitchErrorThatWouldCompoundAcrossTheTemplate() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
                 horizontal = BoardGridRefiner.AxisFit(40.0, 8.3, 0.9, 20),
-                vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.9, 20)
-            )
+                vertical = null
+            ),
+            markerIndependentlyConfirmed = true
         )
         assertFalse(result.accepted)
     }
@@ -67,21 +92,23 @@ class BoardAlignmentValidatorTest {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
-                horizontal = BoardGridRefiner.AxisFit(41.0, 8.0, 0.9, 20),
-                vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.9, 20)
-            )
+                horizontal = null,
+                vertical = BoardGridRefiner.AxisFit(302.0, 7.0, 0.9, 20)
+            ),
+            markerIndependentlyConfirmed = true
         )
         assertFalse(result.accepted)
     }
 
     @Test
-    fun rejectsInsufficientIndependentLineCount() {
+    fun rejectsInsufficientIndependentLineCountWhenAnAxisWasObserved() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
                 horizontal = BoardGridRefiner.AxisFit(40.0, 8.0, 0.9, 7),
-                vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.9, 20)
-            )
+                vertical = null
+            ),
+            markerIndependentlyConfirmed = true
         )
         assertFalse(result.accepted)
     }

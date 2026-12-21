@@ -368,26 +368,36 @@ class PixAccessibilityService : AccessibilityService() {
                                     }
 
                                 if (secondMarker == null) {
-                                    BoardGridRefiner.Refinement(null, null)
-                                } else {
-                                    val secondLocal = BoardGridRefiner.refine(
-                                        secondSearch.width,
-                                        secondSearch.height,
-                                        secondPixels,
-                                        BoardScaleCalibrator.Bounds(
-                                            0, 0, secondSearch.width, secondSearch.height
-                                        ),
-                                        secondMarker,
-                                        gridWidth,
-                                        gridHeight,
-                                        secondIgnored
+                                    secondScreen.recycle()
+                                    failAutomaticAlignment(
+                                        "Независимый второй снимок не подтвердил положение и шаг Г-образного узора. " +
+                                            "Проверьте маркер и повторите калибровку."
                                     )
-                                    offsetGridRefinement(
-                                        secondLocal, secondSearch.left, secondSearch.top
-                                    )
+                                    return@second
                                 }
+
+                                val secondLocal = BoardGridRefiner.refine(
+                                    secondSearch.width,
+                                    secondSearch.height,
+                                    secondPixels,
+                                    BoardScaleCalibrator.Bounds(
+                                        0, 0, secondSearch.width, secondSearch.height
+                                    ),
+                                    secondMarker,
+                                    gridWidth,
+                                    gridHeight,
+                                    secondIgnored
+                                )
+                                offsetGridRefinement(
+                                    secondLocal, secondSearch.left, secondSearch.top
+                                )
                             } else {
-                                BoardGridRefiner.Refinement(null, null)
+                                secondScreen.recycle()
+                                failAutomaticAlignment(
+                                    "Размер или область игрового поля изменились между контрольными снимками. " +
+                                        "Калибровка отменена; повторите её на неподвижном экране."
+                                )
+                                return@second
                             }
                         secondScreen.recycle()
 
@@ -512,14 +522,6 @@ class PixAccessibilityService : AccessibilityService() {
             )
             return
         }
-        if (gridWidth < 12 || gridHeight < 12) {
-            failAutomaticAlignment(
-                "Для строгой проверки сетки нужно не менее 12 столбцов и 12 строк шаблона. " +
-                    "Увеличьте разрешение пиксельарта и повторите калибровку."
-            )
-            return
-        }
-
         // Apply provisionally, then verify the visible guide against independent
         // canvas evidence outside the guide rectangle. The result is not final yet.
         alignmentRollback = AlignmentGeometry(guideX, guideY, guideWidth, guideHeight)
@@ -530,7 +532,9 @@ class PixAccessibilityService : AccessibilityService() {
         sendAlignmentToOverlay(left, top, width, height)
         publishAutomationStatus(
             "Предварительное совмещение применено. Проверяю шаблон отдельным контрольным снимком " +
-                "с видимым наложением; без подтверждения обеих осей результат не приму."
+                "с видимым наложением. Если сетка неразличима на текущем масштабе, " +
+                    "проверка использует повторно найденный маркер; видимые границы цветных пикселей " +
+                    "по-прежнему уточняют обе оси."
         )
 
         captureWithGuideVisible { validationScreen ->
@@ -585,11 +589,19 @@ class PixAccessibilityService : AccessibilityService() {
             )
             validationScreen.recycle()
 
-            val verdict = BoardAlignmentValidator.validate(alignment, observed)
+            // The marker was independently redetected in the second hidden-guide
+            // screenshot. Grid evidence from painted-cell transitions is used
+            // whenever available, but a grid that is visually indistinguishable
+            // at the current zoom must not invalidate an otherwise confirmed marker.
+            val verdict = BoardAlignmentValidator.validate(
+                alignment,
+                observed,
+                markerIndependentlyConfirmed = true
+            )
             if (!verdict.accepted) {
                 failAutomaticAlignment(
                     "Контрольная проверка не подтвердила точное совмещение: ${verdict.reason} " +
-                        "Шаблон возвращён к прежнему положению. Проверьте маркер и видимые участки сетки, затем повторите."
+                        "Шаблон возвращён к прежнему положению. Проверьте маркер и доступные цветные участки полотна, затем повторите."
                 )
                 return@captureWithGuideVisible
             }
