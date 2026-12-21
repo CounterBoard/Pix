@@ -15,7 +15,7 @@ class BoardAlignmentValidatorTest {
     )
 
     @Test
-    fun acceptsOnlyTightlyMatchingIndependentGridOnBothAxes() {
+    fun acceptsMatchingGridAsSupplementalConfirmation() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -27,7 +27,7 @@ class BoardAlignmentValidatorTest {
     }
 
     @Test
-    fun rejectsWhenOneAxisCannotBeIndependentlyObserved() {
+    fun acceptsMarkerCalibrationWhenVerticalGridLinesAreNotVisible() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -35,11 +35,23 @@ class BoardAlignmentValidatorTest {
                 vertical = null
             )
         )
-        assertFalse(result.accepted)
+        assertTrue(result.reason, result.accepted)
     }
 
     @Test
-    fun rejectsLowConfidenceEvenWhenGeometryLooksClose() {
+    fun acceptsMarkerCalibrationWhenHorizontalGridLinesAreNotVisible() {
+        val result = BoardAlignmentValidator.validate(
+            expected,
+            BoardGridRefiner.Refinement(
+                horizontal = null,
+                vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.9, 20)
+            )
+        )
+        assertTrue(result.reason, result.accepted)
+    }
+
+    @Test
+    fun acceptsMarkerCalibrationWhenGridEvidenceIsWeakOrPartiallyVisible() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -47,11 +59,11 @@ class BoardAlignmentValidatorTest {
                 vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.9, 20)
             )
         )
-        assertFalse(result.accepted)
+        assertTrue(result.reason, result.accepted)
     }
 
     @Test
-    fun rejectsSmallPitchErrorThatWouldCompoundAcrossTheTemplate() {
+    fun rejectsStrongCompleteGridThatContradictsMarkerPitch() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -63,7 +75,7 @@ class BoardAlignmentValidatorTest {
     }
 
     @Test
-    fun rejectsOriginOffsetEvenWhenCellPitchMatches() {
+    fun rejectsStrongCompleteGridThatContradictsMarkerOrigin() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -75,7 +87,7 @@ class BoardAlignmentValidatorTest {
     }
 
     @Test
-    fun rejectsInsufficientIndependentLineCount() {
+    fun acceptsMarkerCalibrationWhenThereAreTooFewVisibleGridLines() {
         val result = BoardAlignmentValidator.validate(
             expected,
             BoardGridRefiner.Refinement(
@@ -83,6 +95,6 @@ class BoardAlignmentValidatorTest {
                 vertical = BoardGridRefiner.AxisFit(300.0, 7.0, 0.9, 20)
             )
         )
-        assertFalse(result.accepted)
+        assertTrue(result.reason, result.accepted)
     }
 }
