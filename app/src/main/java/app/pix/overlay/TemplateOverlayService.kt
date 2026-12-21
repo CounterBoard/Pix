@@ -304,6 +304,20 @@ class TemplateOverlayService : Service() {
         }
     }
 
+    private fun panelBackground() = GradientDrawable().apply {
+        setColor(0xB80E1022.toInt())
+        setStroke(dp(1), 0xFF9CA3AF.toInt())
+        cornerRadius = dp(11).toFloat()
+    }
+
+    private fun moveSetupPanel(dx: Int, dy: Int) {
+        controlParams?.let { params ->
+            params.x = (params.x + dx).coerceIn(0, resources.displayMetrics.widthPixels - dp(56))
+            params.y = (params.y + dy).coerceIn(dp(16), resources.displayMetrics.heightPixels - dp(60))
+            controlBar?.let { windowManager?.updateViewLayout(it, params) }
+        }
+    }
+
     private fun updateSetupStatus(intent: Intent) {
         val stage = intent.getStringExtra(EXTRA_INTERFACE_STAGE).orEmpty()
         val success = intent.getBooleanExtra(EXTRA_INTERFACE_SUCCESS, false)
