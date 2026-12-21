@@ -118,9 +118,8 @@ object BoardGridRefiner {
     }
 
     /**
-     * Combine independent captures. Two fits are averaged only when they agree;
-     * a single strong fit is usable, while conflicting weak fits fall back to
-     * the calibration-marker estimate.
+     * Combine independent captures conservatively. Both captures must observe
+     * an axis and agree; one fit or conflicting fits never override the marker.
      */
     fun combine(
         initial: BoardScaleCalibrator.Alignment,
@@ -162,10 +161,9 @@ object BoardGridRefiner {
         }
         if (valid.isEmpty()) return Triple(initialPitch, initialOrigin, initialConfidence)
 
-        if (valid.size == 1) {
-            val fit = valid.single()
-            return Triple(fit.pitch, fit.origin, fit.confidence)
-        }
+        // A single frame is not independent confirmation. Keep the marker
+        // estimate until both screenshots provide a matching axis fit.
+        if (valid.size < 2) return Triple(initialPitch, initialOrigin, initialConfidence)
 
         val first = valid[0]
         val second = valid[1]
@@ -175,11 +173,9 @@ object BoardGridRefiner {
             max(MULTI_FRAME_ORIGIN_TOLERANCE, initialPitch * MULTI_FRAME_ORIGIN_TOLERANCE_RATIO)
 
         if (!pitchesAgree || !originsAgree) {
-            val best = valid.maxBy { it.confidence }
-            if (abs(first.confidence - second.confidence) < CONFLICT_CONFIDENCE_MARGIN) {
-                return Triple(initialPitch, initialOrigin, initialConfidence)
-            }
-            return Triple(best.pitch, best.origin, best.confidence * CONFLICT_CONFIDENCE_PENALTY)
+            // Do not let a stronger but conflicting frame win by confidence:
+            // a false grid can otherwise move the whole template.
+            return Triple(initialPitch, initialOrigin, initialConfidence)
         }
 
         val weightFirst = first.confidence.coerceAtLeast(0.01)
@@ -448,6 +444,4 @@ object BoardGridRefiner {
     private const val MULTI_FRAME_PITCH_TOLERANCE_RATIO = 0.035
     private const val MULTI_FRAME_ORIGIN_TOLERANCE = 1.5
     private const val MULTI_FRAME_ORIGIN_TOLERANCE_RATIO = 0.12
-    private const val CONFLICT_CONFIDENCE_MARGIN = 0.18
-    private const val CONFLICT_CONFIDENCE_PENALTY = 0.75
 }
