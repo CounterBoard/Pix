@@ -1191,6 +1191,7 @@ class TemplateOverlayService : Service() {
                     val bottom = rect.top + (row + 1) * cellHeight - inset
                     if (right <= left || bottom <= top) continue
                     paletteSwatchPaint.color = Color.parseColor(hex)
+                    paletteSwatchPaint.alpha = 0xA8
                     canvas.drawRect(left, top, right, bottom, paletteSwatchPaint)
                 }
             }
