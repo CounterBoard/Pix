@@ -95,7 +95,7 @@ class GameUiProfileTest {
             placeRedProbe = NormalizedRect(0.69f, 0.84f, 0.72f, 0.85f),
             paletteGrid = NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
         )
-        GameUiProfile.setManualProfile(original)
+        GameUiProfile.setDetectedProfile(original)
         try {
             val size = GameUiProfile.ScreenSize(709, 1536)
             val layout = GameUiProfile.currentLayout(size)
@@ -109,7 +109,7 @@ class GameUiProfileTest {
             assertEquals(0.1388f * size.width, color.x, 1f)
             assertEquals(0.83f * size.width, place.x, 1f)
         } finally {
-            GameUiProfile.setManualProfile(null)
+            GameUiProfile.setDetectedProfile(null)
         }
     }
 

@@ -1604,7 +1604,7 @@ class PixAccessibilityService : AccessibilityService() {
         captureWithGuideHidden { screen ->
             try {
                 val size = GameUiProfile.ScreenSize(screen.width, screen.height)
-                // Evaluate automatic recognition without using the saved manual
+                // Evaluate automatic recognition without using the saved detected
                 // geometry as evidence; it is only a fallback after this check.
                 val paletteAlreadyOpen = GameUiProfile.paletteOpen(screen)
                 val layout = if (paletteAlreadyOpen) null else GameUiProfile.detectLayout(screen)
@@ -1683,8 +1683,8 @@ class PixAccessibilityService : AccessibilityService() {
                 }
 
                 // First search the palette automatically. If that geometry does
-                // not match, try the rectangle the user may have placed manually
-                // in the editor after the base screen was recognized.
+                // not match, try the last automatically detected rectangle if a previous scan
+                // saved it and the current screen has compatible geometry.
                 GameUiProfile.setDetectedProfile(null)
                 var detected = GameUiProfile.detectPaletteForSetup(screen)
                 val usedManualGrid = detected == null

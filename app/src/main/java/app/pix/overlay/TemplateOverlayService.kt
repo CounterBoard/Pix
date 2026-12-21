@@ -582,6 +582,7 @@ class TemplateOverlayService : Service() {
 
     private fun errorCodeFor(message: String): String? {
         val text = message.lowercase()
+        if (text.startsWith("калибровка прошла строгую проверку")) return null
         return when {
             "код " in text || "ограничивать частоту захвата" in text ||
                 "ошибка чтения экрана" in text || "не удалось прочитать экран" in text -> "01"
