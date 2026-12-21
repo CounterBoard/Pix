@@ -653,7 +653,7 @@ object GameUiProfile {
         return grid
     }
 
-    fun detectedPaletteGrid(size: ScreenSize): PaletteGridLayout? =
+    internal fun detectedPaletteGrid(size: ScreenSize): PaletteGridLayout? =
         observedPalette?.takeIf { it.size == size }
 
     private fun detectPaletteGrid(
