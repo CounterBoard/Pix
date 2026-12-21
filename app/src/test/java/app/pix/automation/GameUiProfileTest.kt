@@ -36,6 +36,35 @@ class GameUiProfileTest {
     }
 
     @Test
+    fun usesMeasuredCoordinateHudWidthInsteadOfBlockingFixedCanvasBand() {
+        val firstSize = GameUiProfile.ScreenSize(709, 1536)
+        val firstHud = GameUiProfile.ScreenRect(23, 1155, 302, 59)
+        val first = GameUiProfile.layoutFromSeparators(
+            firstSize, 282, 1237, 1346, firstHud
+        )!!
+        assertEquals(firstHud, first.coordinateHudRect)
+        assertFalse(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(220f, 1180f), first
+        ))
+        assertTrue(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(350f, 1180f), first
+        ))
+
+        val secondSize = GameUiProfile.ScreenSize(694, 1536)
+        val secondHud = GameUiProfile.ScreenRect(22, 1250, 510, 57)
+        val second = GameUiProfile.layoutFromSeparators(
+            secondSize, 287, 1330, 1437, secondHud
+        )!!
+        assertEquals(secondHud, second.coordinateHudRect)
+        assertFalse(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(450f, 1275f), second
+        ))
+        assertTrue(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(550f, 1275f), second
+        ))
+    }
+
+    @Test
     fun rejectsInvalidOrInconsistentSeparatorGeometry() {
         val size = GameUiProfile.ScreenSize(709, 1536)
         assertEquals(
