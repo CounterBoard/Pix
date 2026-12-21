@@ -205,10 +205,10 @@ object BoardScaleCalibrator {
             // arm's thickness; likewise for the vertical arm.
             val cellWidth = (componentWidth - verticalArmThickness) / 4.0
             val cellHeight = (componentHeight - horizontalArmThickness) / 4.0
-            val averagePitch = (cellWidth + cellHeight) / 2.0
+            // Screen pixels need not be square. Keep independent X/Y pitches;
+            // the canvas lattice refinement will validate both axes separately.
             if (cellWidth !in MIN_CELL_PITCH..MAX_CELL_PITCH ||
-                cellHeight !in MIN_CELL_PITCH..MAX_CELL_PITCH ||
-                abs(cellWidth - cellHeight) > maxOf(0.75, averagePitch * 0.18)
+                cellHeight !in MIN_CELL_PITCH..MAX_CELL_PITCH
             ) continue
 
             // Recover the centers of the shared corner cell from the two arm
@@ -252,11 +252,8 @@ object BoardScaleCalibrator {
             val refinedCornerCenterY = verticalFit.second + 4.0 * refinedCellHeight
             val refinedTopCenterY = refinedCornerCenterY - 4.0 * refinedCellHeight
 
-            val refinedAveragePitch = (refinedCellWidth + refinedCellHeight) / 2.0
             if (refinedCellWidth !in MIN_CELL_PITCH..MAX_CELL_PITCH ||
-                refinedCellHeight !in MIN_CELL_PITCH..MAX_CELL_PITCH ||
-                abs(refinedCellWidth - refinedCellHeight) >
-                    maxOf(0.75, refinedAveragePitch * 0.18)
+                refinedCellHeight !in MIN_CELL_PITCH..MAX_CELL_PITCH
             ) continue
 
             val sampleRadiusX = floor(refinedCellWidth * 0.18).toInt().coerceAtLeast(0)
