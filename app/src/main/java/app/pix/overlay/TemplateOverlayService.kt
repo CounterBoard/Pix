@@ -93,6 +93,11 @@ class TemplateOverlayService : Service() {
                         editorView?.visibility = if (editorMode) View.VISIBLE else View.GONE
                     }
                 }
+                ACTION_EXPAND_GUIDE_FOR_VALIDATION -> {
+                    guideTemporarilyHidden = false
+                    if (collapsed) toggleCollapsed()
+                    guideView?.visibility = View.VISIBLE
+                }
                 ACTION_APPLY_AUTO_ALIGNMENT -> applyAutoAlignment(intent)
                 ACTION_INTERFACE_SETUP_STATUS -> updateSetupStatus(intent)
                 ACTION_AUTOMATION_STATUS -> {
@@ -139,6 +144,7 @@ class TemplateOverlayService : Service() {
         val filter = IntentFilter().apply {
             addAction(ACTION_HIDE_GUIDE)
             addAction(ACTION_SHOW_GUIDE)
+            addAction(ACTION_EXPAND_GUIDE_FOR_VALIDATION)
             addAction(ACTION_AUTOMATION_STATUS)
             addAction(ACTION_APPLY_AUTO_ALIGNMENT)
             addAction(ACTION_INTERFACE_SETUP_STATUS)
@@ -1022,6 +1028,7 @@ class TemplateOverlayService : Service() {
         const val EXTRA_EDITOR_MODE = "app.pix.extra.EDITOR_MODE"
         const val ACTION_HIDE_GUIDE = "app.pix.overlay.HIDE_GUIDE"
         const val ACTION_SHOW_GUIDE = "app.pix.overlay.SHOW_GUIDE"
+        const val ACTION_EXPAND_GUIDE_FOR_VALIDATION = "app.pix.overlay.EXPAND_GUIDE_FOR_VALIDATION"
         const val ACTION_AUTOMATION_STATUS = "app.pix.overlay.AUTOMATION_STATUS"
         const val ACTION_APPLY_AUTO_ALIGNMENT = "app.pix.overlay.APPLY_AUTO_ALIGNMENT"
         const val ACTION_INTERFACE_SETUP_STATUS = "app.pix.overlay.INTERFACE_SETUP_STATUS"
