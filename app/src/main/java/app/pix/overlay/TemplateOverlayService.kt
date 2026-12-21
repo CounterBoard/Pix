@@ -33,6 +33,7 @@ import app.pix.automation.GameUiProfile
 import app.pix.automation.InterfaceLayoutProfile
 import app.pix.automation.NormalizedRect
 import app.pix.automation.PixAccessibilityService
+import app.pix.model.PaletteGrid
 import kotlin.math.max
 import kotlin.math.min
 
@@ -1103,9 +1104,14 @@ class TemplateOverlayService : Service() {
             color = 0xCCF97316.toInt()
             style = Paint.Style.FILL
         }
-        private val paletteGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xAA6366F1.toInt()
+        private val paletteSwatchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
+            alpha = 0xA8
+        }
+        private val paletteGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2).toFloat()
         }
         private val selectedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.YELLOW
@@ -1152,9 +1158,10 @@ class TemplateOverlayService : Service() {
             drawTarget(canvas, color, colorButtonPaint, InterfaceLayoutProfile.Target.COLOR_BUTTON, "Цвет")
             drawTarget(canvas, place, placeButtonPaint, InterfaceLayoutProfile.Target.PLACE_BUTTON, "Поставить")
             drawTarget(canvas, red, redProbePaint, InterfaceLayoutProfile.Target.PLACE_RED_PROBE, "Красная зона")
-            drawTarget(canvas, palette, paletteGridPaint, InterfaceLayoutProfile.Target.PALETTE_GRID, "Сетка 4×4")
 
-            // The palette is always one editable rectangle, with its 4×4 subdivision shown.
+            // Each cell previews its real Pixel Battle swatch color. The full
+            // 4×4 palette remains one movable and resizable editor target.
+            drawPaletteCells(canvas, palette)
             val cellWidth = palette.width / 4f
             val cellHeight = palette.height / 4f
             for (column in 1..3) {
@@ -1164,6 +1171,28 @@ class TemplateOverlayService : Service() {
             for (row in 1..3) {
                 val y = palette.top + row * cellHeight
                 canvas.drawLine(palette.left.toFloat(), y, palette.rightExclusive.toFloat(), y, gridLinePaint)
+            }
+            drawTarget(canvas, palette, paletteGridPaint, InterfaceLayoutProfile.Target.PALETTE_GRID, "Сетка 4×4")
+        }
+
+        private fun drawPaletteCells(
+            canvas: Canvas,
+            rect: GameUiProfile.ScreenRect
+        ) {
+            val cellWidth = rect.width / 4f
+            val cellHeight = rect.height / 4f
+            val inset = dp(1).toFloat()
+            for (row in 0 until 4) {
+                for (column in 0 until 4) {
+                    val hex = PaletteGrid.colorAt(row, column) ?: continue
+                    val left = rect.left + column * cellWidth + inset
+                    val top = rect.top + row * cellHeight + inset
+                    val right = rect.left + (column + 1) * cellWidth - inset
+                    val bottom = rect.top + (row + 1) * cellHeight - inset
+                    if (right <= left || bottom <= top) continue
+                    paletteSwatchPaint.color = Color.parseColor(hex)
+                    canvas.drawRect(left, top, right, bottom, paletteSwatchPaint)
+                }
             }
         }
 
