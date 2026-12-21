@@ -1173,9 +1173,14 @@ class TemplateOverlayService : Service() {
                     lastX = event.x
                     lastY = event.y
                     val handleRadius = dp(28).toFloat()
-                    resizing = event.x >= rect.rightExclusive - handleRadius &&
+                    val hitSlop = dp(22).toFloat()
+                    activeGesture = event.x >= rect.left - hitSlop &&
+                        event.x <= rect.rightExclusive + hitSlop &&
+                        event.y >= rect.top - hitSlop &&
+                        event.y <= rect.bottomExclusive + hitSlop
+                    resizing = activeGesture &&
+                        event.x >= rect.rightExclusive - handleRadius &&
                         event.y >= rect.bottomExclusive - handleRadius
-                    activeGesture = true
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
