@@ -317,9 +317,9 @@ class TemplateOverlayService : Service() {
         editorMode = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val profile = InterfaceLayoutProfile.read(preferences)
+        val profile = InterfaceLayoutProfile.readBase(preferences)
         if (profile == null) {
-            Toast.makeText(this, "Сначала определите основной экран и откройте палитру.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Сначала определите основной экран Pixel Battle.", Toast.LENGTH_LONG).show()
             stopSelf()
             return
         }
