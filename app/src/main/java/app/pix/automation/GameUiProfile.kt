@@ -45,7 +45,7 @@ object GameUiProfile {
 
     private data class HorizontalLine(val y: Int, val coverage: Double)
 
-    private data class PaletteGridLayout(
+    internal data class PaletteGridLayout(
         val size: ScreenSize,
         val centers: List<ScreenPoint>,
         val rowStep: Float
@@ -96,24 +96,40 @@ object GameUiProfile {
             it.y > (height * 0.70f).toInt() && it.y < (height * 0.985f).toInt()
         }
         if (bottomLines.size < 2) return null
+        return layoutFromSeparators(
+            ScreenSize(width, height),
+            header.y,
+            bottomLines[bottomLines.lastIndex - 1].y,
+            bottomLines.last().y
+        )
+    }
 
-        val navigation = bottomLines.last()
-        val action = bottomLines[bottomLines.lastIndex - 1]
-        val actionHeight = navigation.y - action.y
+    /** Pure geometry stage, kept separate so JVM tests do not need Android Bitmap. */
+    internal fun layoutFromSeparators(
+        size: ScreenSize,
+        headerDividerY: Int,
+        actionBarTopY: Int,
+        navigationTopY: Int
+    ): ScreenLayout? {
+        val width = size.width
+        val height = size.height
+        if (width < 240 || height < 480) return null
+        val actionHeight = navigationTopY - actionBarTopY
         if (actionHeight < height * 0.035 || actionHeight > height * 0.15) return null
-        if (action.y <= header.y || action.y - header.y < height * 0.35) return null
+        if (actionBarTopY <= headerDividerY ||
+            actionBarTopY - headerDividerY < height * 0.35
+        ) return null
 
-        val size = ScreenSize(width, height)
         val left = (width * BOARD_LEFT_FRACTION).roundToInt().coerceIn(0, width - 2)
-        val top = (header.y + height * BOARD_TOP_AFTER_HEADER_FRACTION)
+        val top = (headerDividerY + height * BOARD_TOP_AFTER_HEADER_FRACTION)
             .roundToInt().coerceIn(0, height - 2)
         val right = width - 2
-        val bottom = (action.y - BOARD_BOTTOM_INSET).coerceIn(top + 1, height - 1)
+        val bottom = (actionBarTopY - BOARD_BOTTOM_INSET).coerceIn(top + 1, height - 1)
         if (right <= left || bottom <= top) return null
 
-        val hudTop = (action.y - height * HUD_TOP_OFFSET_FRACTION)
+        val hudTop = (actionBarTopY - height * HUD_TOP_OFFSET_FRACTION)
             .roundToInt().coerceIn(0, height - 2)
-        val hudBottom = (action.y - height * HUD_BOTTOM_OFFSET_FRACTION)
+        val hudBottom = (actionBarTopY - height * HUD_BOTTOM_OFFSET_FRACTION)
             .roundToInt().coerceIn(hudTop + 1, height - 1)
         val hudLeft = (width * HUD_LEFT_FRACTION).roundToInt()
         val hudRight = (width * HUD_RIGHT_FRACTION).roundToInt()
@@ -124,9 +140,9 @@ object GameUiProfile {
                 hudLeft, hudTop, (hudRight - hudLeft).coerceAtLeast(1),
                 (hudBottom - hudTop).coerceAtLeast(1)
             ),
-            headerDividerY = header.y,
-            actionBarTopY = action.y,
-            navigationTopY = navigation.y
+            headerDividerY = headerDividerY,
+            actionBarTopY = actionBarTopY,
+            navigationTopY = navigationTopY
         )
     }
 
