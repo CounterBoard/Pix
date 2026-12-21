@@ -206,6 +206,11 @@ object BoardGridRefiner {
     ): AxisFit? {
         val orthogonalLength = highCoordinate - lowCoordinate
         if (!origin.isFinite() || orthogonalLength < pitch * MIN_ORTHOGONAL_CELLS) return null
+        val sampleCount = min(
+            MAX_LINE_SAMPLES,
+            max(MIN_LINE_SAMPLES, (orthogonalLength / 5.0).roundToInt())
+        )
+        val step = orthogonalLength / (sampleCount + 1.0)
 
         fun observe(
             lineIndex: Int,
