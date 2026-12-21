@@ -162,12 +162,14 @@ object GameUiProfile {
         val endY = (height * 0.99f).toInt()
         val matches = mutableListOf<Int>()
 
+        val rowPixels = IntArray(width)
         for (y in startY until endY) {
+            bitmap.getPixels(rowPixels, 0, width, 0, y, width, 1)
             var bright = 0
             var samples = 0
             var x = 0
             while (x < width) {
-                val pixel = bitmap.getPixel(x, y)
+                val pixel = rowPixels[x]
                 if (Color.red(pixel) >= LINE_BRIGHTNESS &&
                     Color.green(pixel) >= LINE_BRIGHTNESS &&
                     Color.blue(pixel) >= LINE_BRIGHTNESS
@@ -219,12 +221,14 @@ object GameUiProfile {
         }
 
         val raw = mutableListOf<Segment>()
+        val rowPixels = IntArray(width)
         for (y in yStart..yEnd) {
+            bitmap.getPixels(rowPixels, 0, width, 0, y, width, 1)
             var runStart = -1
             var bestStart = -1
             var bestEnd = -1
             for (x in minX..maxX) {
-                val pixel = bitmap.getPixel(x, y)
+                val pixel = rowPixels[x]
                 val bright = Color.red(pixel) >= LINE_BRIGHTNESS &&
                     Color.green(pixel) >= LINE_BRIGHTNESS &&
                     Color.blue(pixel) >= LINE_BRIGHTNESS
@@ -736,7 +740,7 @@ object GameUiProfile {
     private const val PALETTE_ROW_STEP_FRACTION = 0.0574f
     private const val PALETTE_MIN_ROW_STEP_RATIO = 0.47f
     private const val PALETTE_MAX_ROW_STEP_RATIO = 0.60f
-    private const val SWATCH_SAMPLE_RADIUS = 1
+    private const val SWATCH_SAMPLE_RADIUS = 0
     private const val SWATCH_COLOR_TOLERANCE = 62.0
     private const val MIN_SWATCH_MATCHES = 14
     private const val ROW_STEP_PREFERENCE = 2.0
