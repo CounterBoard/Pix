@@ -224,8 +224,15 @@ class TemplateOverlayService : Service() {
         editorMode = false
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-        val baseReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
-        val paletteReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+        val currentSize = GameUiProfile.ScreenSize(
+            resources.displayMetrics.widthPixels.coerceAtLeast(1),
+            resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        )
+        val storedBase = InterfaceLayoutProfile.readBase(preferences)
+        val baseReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false) &&
+            storedBase?.isCompatibleWith(currentSize) == true
+        val paletteReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false) &&
+            InterfaceLayoutProfile.read(preferences)?.isCompatibleWith(currentSize) == true
 
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -334,6 +341,15 @@ class TemplateOverlayService : Service() {
         val savedProfile = storedProfile?.takeIf { it.isCompatibleWith(currentSize) }
         val profile = savedProfile ?: InterfaceLayoutProfile.manualDefaults(currentSize)
         editorNeedsBaseSave = savedProfile == null
+        if (storedProfile != null && savedProfile == null) {
+            // Do not let stale verification flags unlock the palette/template
+            // on a display whose shape no longer matches the stored geometry.
+            preferences.edit()
+                .putBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+                .putBoolean(InterfaceLayoutProfile.KEY_PALETTE_DETECTED, false)
+                .putBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)
+                .apply()
+        }
         editorProfile = profile
 
         val overlay = InterfaceEditorView(this, profile, editorTarget) { updated, selected, persist ->
@@ -464,7 +480,8 @@ class TemplateOverlayService : Service() {
             WindowManager.LayoutParams.MATCH_PARENT, dp(36)
         ).apply { topMargin = dp(4) })
 
-        val baseReady = preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
+        val baseReady = savedProfile != null &&
+            preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)
         paletteScanButton = control("Проверить открытую палитру", "Повторно распознать 16 прямоугольников палитры").apply {
             isEnabled = baseReady
             alpha = if (baseReady) 1f else 0.42f
