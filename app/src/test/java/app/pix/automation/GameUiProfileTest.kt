@@ -1,10 +1,7 @@
 package app.pix.automation
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import app.pix.model.PaletteGrid
+import app.pix.model.RgbSample
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,183 +10,149 @@ import org.junit.Test
 
 class GameUiProfileTest {
     @Test
-    fun detectsActionBarAfterVerticalLayoutShiftOnSameScreenHeight() {
-        val first = createGameScreen(709, 1536, headerY = 282, actionY = 1236, navigationY = 1346)
-        val second = createGameScreen(694, 1536, headerY = 287, actionY = 1329, navigationY = 1437)
-        try {
-            val firstLayout = GameUiProfile.detectLayout(first)
-            val secondLayout = GameUiProfile.detectLayout(second)
-            assertNotNull(firstLayout)
-            assertNotNull(secondLayout)
+    fun actionBarAnchorsFollowDifferentVerticalLayouts() {
+        val firstSize = GameUiProfile.ScreenSize(709, 1536)
+        val secondSize = GameUiProfile.ScreenSize(694, 1536)
+        val firstLayout = GameUiProfile.layoutFromSeparators(
+            firstSize, headerDividerY = 282, actionBarTopY = 1236, navigationTopY = 1346
+        )
+        val secondLayout = GameUiProfile.layoutFromSeparators(
+            secondSize, headerDividerY = 287, actionBarTopY = 1329, navigationTopY = 1437
+        )
+        assertNotNull(firstLayout)
+        assertNotNull(secondLayout)
 
-            GameUiProfile.observe(first)
-            val firstColorButton = GameUiProfile.colorButton(
-                GameUiProfile.ScreenSize(first.width, first.height)
-            )
-            GameUiProfile.observe(second)
-            val secondColorButton = GameUiProfile.colorButton(
-                GameUiProfile.ScreenSize(second.width, second.height)
-            )
+        val firstColorButton = GameUiProfile.colorButton(firstSize, firstLayout!!)
+        val secondColorButton = GameUiProfile.colorButton(secondSize, secondLayout!!)
+        assertEquals(1291f, firstColorButton.y, 0.1f)
+        assertEquals(1383f, secondColorButton.y, 0.1f)
+        assertTrue(secondColorButton.y - firstColorButton.y > 80f)
 
-            assertEquals(1291f, firstColorButton.y, 1f)
-            assertEquals(1383f, secondColorButton.y, 1f)
-            assertTrue(secondColorButton.y - firstColorButton.y > 80f)
-        } finally {
-            first.recycle()
-            second.recycle()
-        }
+        val firstPlace = GameUiProfile.placeButton(firstSize, firstLayout)
+        val secondPlace = GameUiProfile.placeButton(secondSize, secondLayout)
+        assertEquals(firstColorButton.y, firstPlace.y, 0.01f)
+        assertEquals(secondColorButton.y, secondPlace.y, 0.01f)
+        assertEquals(0.83f * secondSize.width, secondPlace.x, 0.1f)
     }
 
     @Test
-    fun detectsColorAndPlaceControlsRelativeToActionBar() {
-        val bitmap = createGameScreen(709, 1536, headerY = 282, actionY = 1236, navigationY = 1346)
-        try {
-            GameUiProfile.observe(bitmap)
-            val size = GameUiProfile.ScreenSize(bitmap.width, bitmap.height)
-
-            assertTrue(GameUiProfile.colorButtonVisible(bitmap))
-            assertTrue(GameUiProfile.placeButtonVisible(bitmap))
-            assertTrue(GameUiProfile.placeButtonRedVisible(bitmap))
-
-            val color = GameUiProfile.colorButton(size)
-            val place = GameUiProfile.placeButton(size)
-            assertEquals(0.14f * bitmap.width, color.x, 0.1f)
-            assertEquals(0.83f * bitmap.width, place.x, 0.1f)
-            assertEquals(color.y, place.y, 0.01f)
-        } finally {
-            bitmap.recycle()
-        }
+    fun rejectsInvalidOrInconsistentSeparatorGeometry() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        assertEquals(
+            null,
+            GameUiProfile.layoutFromSeparators(
+                size, headerDividerY = 282, actionBarTopY = 1236, navigationTopY = 1248
+            )
+        )
+        assertEquals(
+            null,
+            GameUiProfile.layoutFromSeparators(
+                size, headerDividerY = 282, actionBarTopY = 340, navigationTopY = 450
+            )
+        )
     }
 
     @Test
     fun boardTapGuardExcludesToolbarHudAndCanvasTools() {
-        val bitmap = createGameScreen(694, 1536, headerY = 287, actionY = 1329, navigationY = 1437)
-        try {
-            GameUiProfile.observe(bitmap)
-            val size = GameUiProfile.ScreenSize(bitmap.width, bitmap.height)
-            val layout = GameUiProfile.currentLayout(size)
+        val size = GameUiProfile.ScreenSize(694, 1536)
+        val layout = GameUiProfile.layoutFromSeparators(
+            size, headerDividerY = 287, actionBarTopY = 1329, navigationTopY = 1437
+        )!!
+        val board = layout.boardRect
+        val hud = layout.coordinateHudRect
 
-            assertTrue(GameUiProfile.isSafeBoardTap(
-                GameUiProfile.ScreenPoint(350f, 700f), size
-            ))
-            assertFalse(GameUiProfile.isSafeBoardTap(
-                GameUiProfile.ScreenPoint(40f, 700f), size
-            ))
-            assertFalse(GameUiProfile.isSafeBoardTap(
-                GameUiProfile.ScreenPoint(220f, layout.coordinateHudRect.top + 10f), size
-            ))
-            assertFalse(GameUiProfile.isSafeBoardTap(
-                GameUiProfile.ScreenPoint(350f, layout.actionBarCenterY), size
-            ))
-            assertFalse(GameUiProfile.isSafeBoardTap(
-                GameUiProfile.ScreenPoint(350f, layout.navigationTopY + 10f), size
-            ))
-            assertFalse(GameUiProfile.isSafeBoardTap(
-                GameUiProfile.ScreenPoint(650f, layout.headerDividerY + 30f), size
-            ))
-        } finally {
-            bitmap.recycle()
-        }
+        assertTrue(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(board.left + 250f, board.top + 250f), layout
+        ))
+        assertFalse(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(40f, board.top + 250f), layout
+        ))
+        assertFalse(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(hud.left + 200f, hud.top + 10f), layout
+        ))
+        assertFalse(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(350f, layout.actionBarCenterY), layout
+        ))
+        assertFalse(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(350f, layout.navigationTopY + 10f), layout
+        ))
+        assertFalse(GameUiProfile.isSafeBoardTap(
+            GameUiProfile.ScreenPoint(650f, layout.headerDividerY + 30f), layout
+        ))
     }
 
     @Test
-    fun paletteGridIsLocatedFromItsColorsAndAdaptiveRowPitch() {
-        val bitmap = createPaletteScreen()
-        try {
-            GameUiProfile.observe(bitmap)
-            assertTrue(GameUiProfile.paletteOpen(bitmap))
-            val size = GameUiProfile.ScreenSize(bitmap.width, bitmap.height)
+    fun detectsFourByFourPaletteFromColorsAndCurrentRowPitch() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        val xCenters = floatArrayOf(.148f, .383f, .617f, .852f)
+        val rowCenters = intArrayOf(1130, 1218, 1307, 1395)
+        val swatchColors = PaletteGrid.rows.map { row -> row.map(RgbSample::fromHex) }
 
-            val red = GameUiProfile.swatch("#EF4444", size)
-            val cyan = GameUiProfile.swatch("#06B6D4", size)
-            assertNotNull(red)
-            assertNotNull(cyan)
-            assertEquals(105f, red!!.x, 2f)
-            assertEquals(1218f, red.y, 8f)
-            assertEquals(604f, cyan!!.x, 2f)
-            assertEquals(1395f, cyan.y, 8f)
-
-            val close = GameUiProfile.paletteClose(size)
-            assertEquals(0.91f * bitmap.width, close.x, 1f)
-            assertEquals(1037f, close.y, 10f)
-        } finally {
-            bitmap.recycle()
+        val detected = GameUiProfile.detectPaletteGrid(size) { x, y ->
+            var found: RgbSample? = null
+            for (row in 0 until 4) {
+                for (column in 0 until 4) {
+                    val cx = (size.width * xCenters[column]).toInt()
+                    val cy = rowCenters[row]
+                    if (kotlin.math.abs(x - cx) <= 72 && kotlin.math.abs(y - cy) <= 34) {
+                        found = swatchColors[row][column]
+                    }
+                }
+            }
+            found ?: RgbSample(7, 7, 16)
         }
+
+        assertNotNull(detected)
+        val red = detected!!.center(1, 0)!!
+        val cyan = detected.center(3, 3)!!
+        assertEquals(105f, red.x, 2f)
+        assertEquals(1218f, red.y, 3f)
+        assertEquals(604f, cyan.x, 2f)
+        assertEquals(1395f, cyan.y, 3f)
+
+        val close = GameUiProfile.paletteClosePoint(size, detected.center(0, 0)!!.y, detected.rowStep)
+        assertEquals(0.91f * size.width, close.x, 1f)
+        assertEquals(1037f, close.y, 6f)
+    }
+
+    @Test
+    fun paletteSwatchCoordinatesScaleWithScreenWidth() {
+        val size = GameUiProfile.ScreenSize(694, 1536)
+        val centers = GameUiProfile.paletteGridCenters(size, 1130f, 88f)
+        assertEquals(16, centers.size)
+        assertEquals(102.7f, centers[0].x, 0.1f)
+        assertEquals(592.3f, centers[15].x, 0.1f)
+        assertEquals(1394f, centers[15].y, 0.1f)
     }
 
     @Test
     fun initialGuideFitsInsideDetectedBoardAndPreservesAspectRatio() {
-        val bitmap = createGameScreen(694, 1536, headerY = 287, actionY = 1329, navigationY = 1437)
-        try {
-            GameUiProfile.observe(bitmap)
-            val size = GameUiProfile.ScreenSize(bitmap.width, bitmap.height)
-            val board = GameUiProfile.calibrationSearchRect(size)
-            val rect = GameUiProfile.initialGuideRect(1000, 500, size)
+        val size = GameUiProfile.ScreenSize(694, 1536)
+        val layout = GameUiProfile.layoutFromSeparators(
+            size, headerDividerY = 287, actionBarTopY = 1329, navigationTopY = 1437
+        )!!
+        val board = layout.boardRect
+        val rect = GameUiProfile.initialGuideRect(1000, 500, layout)
 
-            assertTrue(rect.left >= board.left)
-            assertTrue(rect.top >= board.top)
-            assertTrue(rect.rightExclusive <= board.rightExclusive)
-            assertTrue(rect.bottomExclusive <= board.bottomExclusive)
-            assertEquals(2f, rect.width.toFloat() / rect.height.toFloat(), 0.02f)
-        } finally {
-            bitmap.recycle()
-        }
+        assertTrue(rect.left >= board.left)
+        assertTrue(rect.top >= board.top)
+        assertTrue(rect.rightExclusive <= board.rightExclusive)
+        assertTrue(rect.bottomExclusive <= board.bottomExclusive)
+        assertEquals(2f, rect.width.toFloat() / rect.height.toFloat(), 0.02f)
     }
 
-    private fun createGameScreen(
-        width: Int,
-        height: Int,
-        headerY: Int,
-        actionY: Int,
-        navigationY: Int
-    ): Bitmap {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.rgb(7, 7, 16))
-        val canvas = Canvas(bitmap)
-        val linePaint = Paint().apply { color = Color.WHITE; style = Paint.Style.FILL }
-        canvas.drawRect(0f, headerY.toFloat(), width.toFloat(), headerY + 3f, linePaint)
-        canvas.drawRect(0f, actionY.toFloat(), width.toFloat(), actionY + 3f, linePaint)
-        canvas.drawRect(0f, navigationY.toFloat(), width.toFloat(), navigationY + 3f, linePaint)
+    @Test
+    fun placeButtonPresenceAndRedStateUseSeparateChecks() {
+        assertTrue(GameUiProfile.isPlaceButtonRed(229, 9, 20))
+        assertTrue(GameUiProfile.hasPlaceButtonRedCoverage(3, 3))
+        assertTrue(GameUiProfile.hasPlaceButtonRedCoverage(2, 3))
+        assertFalse(GameUiProfile.hasPlaceButtonRedCoverage(1, 3))
+        assertFalse(GameUiProfile.hasPlaceButtonRedCoverage(0, 3))
+        assertFalse(GameUiProfile.hasPlaceButtonRedCoverage(0, 0))
 
-        val actionHeight = navigationY - actionY
-        val borderPaint = Paint().apply {
-            color = Color.WHITE
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-        }
-        val colorLeft = width * 0.026f
-        val colorRight = width * 0.185f
-        val colorTop = actionY + actionHeight * 0.18f
-        canvas.drawRect(
-            colorLeft, colorTop, colorRight,
-            colorTop + actionHeight * 0.66f, borderPaint
-        )
-
-        val placePaint = Paint().apply { color = Color.rgb(229, 9, 20) }
-        canvas.drawRect(
-            width * 0.70f, actionY + actionHeight * 0.19f,
-            width * 0.98f, actionY + actionHeight * 0.82f,
-            placePaint
-        )
-        return bitmap
-    }
-
-    private fun createPaletteScreen(): Bitmap {
-        val bitmap = Bitmap.createBitmap(709, 1536, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.rgb(7, 7, 16))
-        val canvas = Canvas(bitmap)
-        val palettePaint = Paint().apply { style = Paint.Style.FILL }
-        val xs = floatArrayOf(.148f, .383f, .617f, .852f)
-        val rowCenters = intArrayOf(1130, 1218, 1307, 1395)
-        for (row in 0 until 4) {
-            for (column in 0 until 4) {
-                val rgb = Color.parseColor(PaletteGrid.colorAt(row, column)!!)
-                palettePaint.color = rgb
-                val cx = bitmap.width * xs[column]
-                val cy = rowCenters[row].toFloat()
-                canvas.drawRect(cx - 73f, cy - 35f, cx + 73f, cy + 35f, palettePaint)
-            }
-        }
-        return bitmap
+        assertTrue(GameUiProfile.hasPlaceButtonBodyCoverage(8, 3))
+        assertTrue(GameUiProfile.hasPlaceButtonBodyCoverage(6, 2))
+        assertFalse(GameUiProfile.hasPlaceButtonBodyCoverage(5, 3))
+        assertFalse(GameUiProfile.hasPlaceButtonBodyCoverage(8, 1))
     }
 }
