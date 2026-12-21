@@ -153,21 +153,20 @@ object GameUiProfile {
         return hasColorButtonBorderCoverage(white, COLOR_BUTTON_BORDER_SAMPLES)
     }
 
-    fun placeButtonVisible(bitmap: Bitmap): Boolean = placeButtonReady(bitmap)
+    fun placeButtonVisible(bitmap: Bitmap): Boolean = placeButtonRedVisible(bitmap)
+
+    /** True when the active red #E50914 fill is still present in the button's left edge. */
+    fun placeButtonReady(bitmap: Bitmap): Boolean = placeButtonRedVisible(bitmap)
 
     /**
-     * Pixel Battle enables the action button with the red #E50914 fill.
-     * Sample several points well inside the button instead of relying on one
-     * pixel: text, antialiasing, capture scaling or a tiny layout shift can
-     * affect an individual sample. Require most samples to match the red fill.
+     * Samples the left part of the button. When stored pixels are spent, the
+     * button can briefly contract and remove this red area. After a tap, Pix
+     * treats the loss of red as confirmation; persistent red means the cell
+     * should be deferred and verified later against the board itself.
      */
-    fun placeButtonReady(bitmap: Bitmap): Boolean {
+    fun placeButtonRedVisible(bitmap: Bitmap): Boolean {
         if (bitmap.width <= 0 || bitmap.height <= 0) return false
         val size = ScreenSize(bitmap.width, bitmap.height)
-        // Sample only the left edge of the enabled button. When Pixel Battle
-        // spends stored pixels, the button contracts toward the right and its
-        // left side disappears; when it is disabled, this same area loses red.
-        // The three adjacent samples tolerate a single antialiased edge pixel.
         val redFillPoints = arrayOf(
             505f to 1294f,
             510f to 1294f,
