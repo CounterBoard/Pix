@@ -33,6 +33,7 @@ class PixAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var commandReceiverRegistered = false
     private var running = false
+    private var interfaceScanInProgress = false
     // Invalidates delayed screenshot/gesture callbacks after stop, pause or a new run.
     private var automationSessionId = 0L
     private var paused = false
@@ -81,6 +82,8 @@ class PixAccessibilityService : AccessibilityService() {
                     ACTION_STOP_DRAW -> stopDrawing()
                     ACTION_TOGGLE_GUARD -> toggleGuardMode()
                     ACTION_AUTO_ALIGN_TEMPLATE -> autoAlignTemplate()
+                    ACTION_DETECT_BASE_INTERFACE -> detectBaseInterface()
+                    ACTION_DETECT_PALETTE -> detectPaletteInterface()
                 }
             } catch (error: Exception) {
                 pauseDrawing("Pix восстановился после внутренней ошибки: ${error.message ?: error.javaClass.simpleName}")
@@ -101,6 +104,8 @@ class PixAccessibilityService : AccessibilityService() {
             addAction(ACTION_STOP_DRAW)
             addAction(ACTION_TOGGLE_GUARD)
             addAction(ACTION_AUTO_ALIGN_TEMPLATE)
+            addAction(ACTION_DETECT_BASE_INTERFACE)
+            addAction(ACTION_DETECT_PALETTE)
         }
         if (!commandReceiverRegistered) {
             try {
@@ -1463,14 +1468,159 @@ class PixAccessibilityService : AccessibilityService() {
         toast("Защита выключена. Проверка остановлена.")
     }
 
+    private fun detectBaseInterface() {
+        if (running || interfaceScanInProgress) {
+            sendInterfaceSetupStatus("base", false, "Остановите рисование или защиту перед настройкой интерфейса.")
+            return
+        }
+        interfaceScanInProgress = true
+        sendInterfaceSetupStatus(
+            "base", false,
+            "Проверяю основной экран. Откройте Pixel Battle с закрытой палитрой и оставьте экран без прокрутки."
+        )
+        captureWithGuideHidden { screen ->
+            try {
+                val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+                val layout = GameUiProfile.detectLayout(screen)
+                val colorButtonFound = GameUiProfile.colorButtonVisible(screen)
+                val placeButtonFound = GameUiProfile.placeButtonVisible(screen)
+                if (layout == null || !colorButtonFound || !placeButtonFound) {
+                    val details = GameUiProfile.diagnostics(screen)
+                    finishInterfaceScan(
+                        "Не удалось подтвердить основной экран, кнопку «Цвет», рамку «Онлайн» и кнопку «ПОСТАВИТЬ». $details",
+                        false,
+                        "base"
+                    )
+                    return@captureWithGuideHidden
+                }
+
+                val profile = InterfaceLayoutProfile.fromDetected(size, layout)
+                profile.saveBaseOnly(
+                    getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+                )
+                GameUiProfile.setManualProfile(null)
+                finishInterfaceScan(
+                    "Основной экран найден. Верхняя граница взята по нижнему краю окна «Онлайн». " +
+                        "Теперь откройте палитру Pixel Battle и нажмите «Проверить палитру».",
+                    true,
+                    "base"
+                )
+            } catch (error: Exception) {
+                finishInterfaceScan(
+                    "Ошибка определения основного экрана: ${error.message ?: error.javaClass.simpleName}",
+                    false,
+                    "base"
+                )
+            } finally {
+                screen.recycle()
+            }
+        }
+    }
+
+    private fun detectPaletteInterface() {
+        if (running || interfaceScanInProgress) {
+            sendInterfaceSetupStatus("palette", false, "Остановите рисование или защиту перед настройкой интерфейса.")
+            return
+        }
+        val preferences = getSharedPreferences(TemplateOverlayService.PREFS_NAME, MODE_PRIVATE)
+        val baseProfile = InterfaceLayoutProfile.readBase(preferences)
+        if (baseProfile == null) {
+            sendInterfaceSetupStatus("palette", false, "Сначала выполните проверку основного экрана.")
+            return
+        }
+
+        interfaceScanInProgress = true
+        sendInterfaceSetupStatus(
+            "palette", false,
+            "Проверяю открытую палитру. Убедитесь, что видны все 16 цветных прямоугольников."
+        )
+        captureWithGuideHidden { screen ->
+            try {
+                val size = GameUiProfile.ScreenSize(screen.width, screen.height)
+                if (!preferences.getBoolean(InterfaceLayoutProfile.KEY_BASE_DETECTED, false)) {
+                    finishInterfaceScan("Сначала выполните проверку основного экрана.", false, "palette")
+                    return@captureWithGuideHidden
+                }
+
+                val detected = GameUiProfile.detectPaletteForSetup(screen)
+                if (detected == null) {
+                    finishInterfaceScan(
+                        "Палитра 4×4 не распознана. Откройте её полностью, чтобы были видны все 16 цветов, и повторите проверку.",
+                        false,
+                        "palette"
+                    )
+                    return@captureWithGuideHidden
+                }
+
+                val first = detected.center(0, 0)!!
+                val last = detected.center(3, 3)!!
+                val horizontalStep = (last.x - first.x) / 3f
+                val verticalStep = detected.rowStep
+                val grid = NormalizedRect(
+                    (first.x - horizontalStep * 0.47f) / size.width,
+                    (first.y - verticalStep * 0.47f) / size.height,
+                    (last.x + horizontalStep * 0.47f) / size.width,
+                    (last.y + verticalStep * 0.47f) / size.height
+                ).clamped()
+                val completed = baseProfile.copy(paletteGrid = grid)
+                completed.savePalette(preferences)
+                GameUiProfile.setManualProfile(completed)
+                finishInterfaceScan(
+                    "Все 16 цветов найдены. Профиль интерфейса сохранён: теперь доступен показ шаблона и ручная настройка.",
+                    true,
+                    "palette"
+                )
+            } catch (error: Exception) {
+                finishInterfaceScan(
+                    "Ошибка проверки палитры: ${error.message ?: error.javaClass.simpleName}",
+                    false,
+                    "palette"
+                )
+            } finally {
+                screen.recycle()
+            }
+        }
+    }
+
+    private fun finishInterfaceScan(
+        message: String,
+        success: Boolean,
+        stage: String = "base"
+    ) {
+        interfaceScanInProgress = false
+        sendBroadcast(
+            Intent(TemplateOverlayService.ACTION_INTERFACE_SETUP_STATUS)
+                .setPackage(packageName)
+                .putExtra(TemplateOverlayService.EXTRA_INTERFACE_STAGE, stage)
+                .putExtra(TemplateOverlayService.EXTRA_INTERFACE_SUCCESS, success)
+                .putExtra(TemplateOverlayService.EXTRA_INTERFACE_STATUS, message)
+        )
+        if (success) toast(message)
+        else toast(message)
+    }
+
+    private fun handleScreenshotFailure(message: String) {
+        if (interfaceScanInProgress) {
+            finishInterfaceScan(message, false)
+        } else {
+            pauseDrawing(message)
+        }
+    }
+
+    private fun isScreenshotFlowActive(): Boolean = running || interfaceScanInProgress
+
     private fun captureWithGuideHidden(callback: (Bitmap) -> Unit) {
         if (Build.VERSION.SDK_INT < 30) {
-            pauseDrawing("Для распознавания экрана требуется Android 11 или новее.")
+            if (interfaceScanInProgress) {
+                finishInterfaceScan("Для распознавания экрана требуется Android 11 или новее.", false)
+            } else {
+                pauseDrawing("Для распознавания экрана требуется Android 11 или новее.")
+            }
             return
         }
         sendBroadcast(Intent(TemplateOverlayService.ACTION_HIDE_GUIDE).setPackage(packageName))
         handler.postDelayed({
-            if (!running || paused) {
+            if (!isScreenshotFlowActive() || paused) {
                 sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
                 return@postDelayed
             }
@@ -1488,7 +1638,7 @@ class PixAccessibilityService : AccessibilityService() {
         callback: (Bitmap) -> Unit,
         retryAttempt: Int
     ) {
-        if (!running || paused) {
+        if (!isScreenshotFlowActive() || paused) {
             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
             return
         }
@@ -1537,10 +1687,10 @@ class PixAccessibilityService : AccessibilityService() {
 
                         sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
                         when {
-                            failure != null -> pauseDrawing(
+                            failure != null -> handleScreenshotFailure(
                                 "Не удалось преобразовать снимок экрана: ${failure.message ?: failure.javaClass.simpleName}"
                             )
-                            bitmap == null -> pauseDrawing("Не удалось прочитать экран Pixel Battle.")
+                            bitmap == null -> handleScreenshotFailure("Не удалось прочитать экран Pixel Battle.")
                             else -> {
                                 try {
                                     val captured = bitmap!!
@@ -1548,7 +1698,7 @@ class PixAccessibilityService : AccessibilityService() {
                                     callback(captured)
                                 } catch (error: Exception) {
                                     runCatching { bitmap?.recycle() }
-                                    pauseDrawing("Pix остановил запуск из-за ошибки обработки кадра: ${error.message ?: error.javaClass.simpleName}")
+                                    handleScreenshotFailure("Pix не смог обработать кадр: ${error.message ?: error.javaClass.simpleName}")
                                 }
                             }
                         }
@@ -1567,7 +1717,7 @@ class PixAccessibilityService : AccessibilityService() {
                             }, retryDelay)
                         } else {
                             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
-                            pauseDrawing("Android не разрешил проверить экран (код $errorCode).")
+                            handleScreenshotFailure("Android не разрешил проверить экран (код $errorCode).")
                         }
                     }
                 }
@@ -1575,7 +1725,7 @@ class PixAccessibilityService : AccessibilityService() {
         } catch (error: Exception) {
             screenshotInFlight = false
             sendBroadcast(Intent(TemplateOverlayService.ACTION_SHOW_GUIDE).setPackage(packageName))
-            pauseDrawing("Ошибка чтения экрана: ${error.message ?: error.javaClass.simpleName}")
+            handleScreenshotFailure("Ошибка чтения экрана: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
@@ -1944,6 +2094,8 @@ class PixAccessibilityService : AccessibilityService() {
         const val ACTION_STOP_DRAW = "app.pix.automation.STOP_DRAW"
         const val ACTION_TOGGLE_GUARD = "app.pix.automation.TOGGLE_GUARD"
         const val ACTION_AUTO_ALIGN_TEMPLATE = "app.pix.automation.AUTO_ALIGN_TEMPLATE"
+        const val ACTION_DETECT_BASE_INTERFACE = "app.pix.automation.DETECT_BASE_INTERFACE"
+        const val ACTION_DETECT_PALETTE = "app.pix.automation.DETECT_PALETTE"
 
         const val SERVICE_STATE_PREFS = "pix_accessibility_service_state"
         const val SERVICE_CONNECTED = "service_connected"
