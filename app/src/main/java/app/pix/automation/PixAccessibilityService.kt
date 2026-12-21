@@ -1543,7 +1543,9 @@ class PixAccessibilityService : AccessibilityService() {
                             bitmap == null -> pauseDrawing("Не удалось прочитать экран Pixel Battle.")
                             else -> {
                                 try {
-                                    callback(bitmap!!)
+                                    val captured = bitmap!!
+                                    GameUiProfile.observe(captured)
+                                    callback(captured)
                                 } catch (error: Exception) {
                                     runCatching { bitmap?.recycle() }
                                     pauseDrawing("Pix остановил запуск из-за ошибки обработки кадра: ${error.message ?: error.javaClass.simpleName}")
