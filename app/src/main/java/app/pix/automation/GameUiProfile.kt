@@ -663,7 +663,10 @@ object GameUiProfile {
             observedLayout = detected
             return detected
         }
-        return runCatching { estimatedLayout(size) }.getOrNull()
+        // Do not identify an unknown screen from the fallback estimate. The
+        // estimate is only for initial overlay placement; automation taps require
+        // actual separators from this screenshot or a cached same-size layout.
+        return null
     }
 
     internal fun hasColorButtonBorderCoverage(whiteSamples: Int, sampleCount: Int): Boolean =
