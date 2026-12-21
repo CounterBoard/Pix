@@ -444,9 +444,9 @@ class TemplateOverlayService : Service() {
 
         setupStatus = TextView(this).apply {
             text = if (preferences.getBoolean(InterfaceLayoutProfile.KEY_PROFILE_READY, false)) {
-                "Сохранено. Вы можете перемещать и масштабировать выбранные контуры."
+                "Экран и палитра проверены. Вы можете перемещать и масштабировать выбранные контуры."
             } else {
-                "После повторного поиска экрана откройте палитру и нажмите «Проверить открытую палитру»."
+                "Основной экран найден. При необходимости поправьте границы, кнопки и общую сетку 4×4. Затем откройте палитру и нажмите «Проверить открытую палитру»."
             }
             textSize = 11f
             setTextColor(0xFFCBD5E1.toInt())
@@ -509,11 +509,22 @@ class TemplateOverlayService : Service() {
         val message = intent.getStringExtra(EXTRA_INTERFACE_STATUS).orEmpty()
         setupStatus?.text = message
         setupStatus?.setTextColor(if (success) 0xFF22C55E.toInt() else 0xFFFACC15.toInt())
+        val preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (stage == "base") {
             paletteScanButton?.isEnabled = success
             paletteScanButton?.alpha = if (success) 1f else 0.42f
+            if (success && editorMode) {
+                InterfaceLayoutProfile.readBase(preferences)?.let { refreshed ->
+                    editorProfile = refreshed
+                    editorView?.setProfile(refreshed, editorTarget)
+                }
+            }
         }
         if (stage == "palette" && success) {
+            InterfaceLayoutProfile.read(preferences)?.let { refreshed ->
+                editorProfile = refreshed
+                editorView?.setProfile(refreshed, editorTarget)
+            }
             setupStatus?.text = "$message Вернитесь в приложение Pix: теперь доступна кнопка «Показать шаблон»."
         }
     }
