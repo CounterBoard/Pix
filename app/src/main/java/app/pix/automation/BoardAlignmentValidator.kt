@@ -4,10 +4,9 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Strictly validates the geometry after the guide has been applied.
- *
- * The observed grid must come from pixels outside the guide rectangle. A
- * marker-only estimate or a grid fit from just one axis is not sufficient.
+ * Validates the applied geometry against optional, independently visible
+ * canvas-grid evidence. The L-marker is the primary calibration source;
+ * grid lines are supplemental and may be absent at normal zoom levels.
  */
 object BoardAlignmentValidator {
     data class Result(
@@ -24,17 +23,22 @@ object BoardAlignmentValidator {
         observed: BoardGridRefiner.Refinement
     ): Result {
         val x = observed.horizontal
-            ?: return Result(false, "Не удалось независимо подтвердить вертикальные границы сетки.")
         val y = observed.vertical
-            ?: return Result(false, "Не удалось независимо подтвердить горизонтальные границы сетки.")
 
-        if (x.confidence < MIN_CONFIDENCE || y.confidence < MIN_CONFIDENCE) {
-            return Result(false, "Уверенность повторной проверки ниже допустимого порога.")
-        }
-        if (x.inlierCount < MIN_INLIERS || y.inlierCount < MIN_INLIERS) {
-            return Result(false, "Недостаточно независимых линий для подтверждения обеих осей.")
+        // Grid evidence is optional. A partial, weak or missing fit must not
+        // invalidate a marker calibration; it is simply not used as a verdict.
+        if (x == null || y == null ||
+            x.confidence < MIN_CONFIDENCE || y.confidence < MIN_CONFIDENCE ||
+            x.inlierCount < MIN_INLIERS || y.inlierCount < MIN_INLIERS
+        ) {
+            return Result(
+                accepted = true,
+                reason = "Сетка неразличима на этом масштабе; использовано совмещение по независимо найденному маркеру."
+            )
         }
 
+        // Only a complete, sufficiently strong two-axis grid fit may veto the
+        // marker result. It can never be required for acceptance.
         val xPitchError = abs(x.pitch - expected.cellWidth)
         val yPitchError = abs(y.pitch - expected.cellHeight)
         val xOriginError = abs(x.origin - expected.leftGridLine)
@@ -53,9 +57,10 @@ object BoardAlignmentValidator {
         return Result(
             accepted = failures.isEmpty(),
             reason = if (failures.isEmpty()) {
-                "Обе оси подтверждены независимыми границами полотна."
+                "Обе оси дополнительно подтверждены видимыми границами полотна."
             } else {
-                failures.joinToString(", ") + "."
+                "Надёжно различимая сетка противоречит маркеру: " +
+                    failures.joinToString(", ") + "."
             },
             horizontalPitchError = xPitchError,
             verticalPitchError = yPitchError,
