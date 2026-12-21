@@ -251,6 +251,7 @@ class PixAccessibilityService : AccessibilityService() {
         automationDrawing = false
         adaptiveAlignmentCandidate = null
         adaptiveAlignmentAgreement = 0
+        alignmentRollback = null
         toast("Ищу маркер 5×5 и уточняю сетку полотна по двум снимкам экрана…")
 
         captureWithGuideHidden { firstScreen ->
@@ -395,10 +396,14 @@ class PixAccessibilityService : AccessibilityService() {
                             firstRefinementOnScreen,
                             secondRefinementOnScreen
                         )
-                        val gridXRefined = firstRefinementOnScreen.horizontal != null ||
-                            secondRefinementOnScreen.horizontal != null
-                        val gridYRefined = firstRefinementOnScreen.vertical != null ||
-                            secondRefinementOnScreen.vertical != null
+                        // Report an axis as refined only when the strict combiner
+                        // actually moved it away from the marker estimate.
+                        val gridXRefined =
+                            kotlin.math.abs(refined.cellWidth - markerOnScreen.cellWidth) > 0.01 ||
+                                kotlin.math.abs(refined.leftGridLine - markerOnScreen.leftGridLine) > 0.01
+                        val gridYRefined =
+                            kotlin.math.abs(refined.cellHeight - markerOnScreen.cellHeight) > 0.01 ||
+                                kotlin.math.abs(refined.bottomGridLine - markerOnScreen.bottomGridLine) > 0.01
                         finishAutomaticAlignment(
                             refined, firstSearch, gridXRefined, gridYRefined
                         )
