@@ -915,6 +915,7 @@ class TemplateOverlayService : Service() {
     private fun removeWindows() {
         guideView?.let { runCatching { windowManager?.removeView(it) } }
         controlBar?.let { runCatching { windowManager?.removeView(it) } }
+        editorView?.let { runCatching { windowManager?.removeView(it) } }
         guideView = null
         controlBar = null
         guideParams = null
