@@ -216,20 +216,62 @@ object BoardScaleCalibrator {
             val cornerCenterX = minX + verticalArmThickness / 2.0
             val cornerCenterY = minY + componentHeight - horizontalArmThickness / 2.0
 
-            val topLeftCenterY = cornerCenterY - 4.0 * cellHeight
-            val sampleRadiusX = floor(cellWidth * 0.18).toInt().coerceAtLeast(0)
-            val sampleRadiusY = floor(cellHeight * 0.18).toInt().coerceAtLeast(0)
+            val initialTopCenterY = cornerCenterY - 4.0 * cellHeight
+
+            // Refine the geometry from the actual pixels inside each of the
+            // nine expected cells. The bottom arm supplies five X observations;
+            // the left arm supplies five Y observations. Linear regression
+            // averages rasterization noise instead of trusting component bounds.
+            val horizontalCenters = mutableListOf<Pair<Double, Double>>()
+            val verticalCenters = mutableListOf<Pair<Double, Double>>()
+            for (step in 0 until 5) {
+                val expectedX = cornerCenterX + step * cellWidth
+                val expectedY = initialTopCenterY + 4.0 * cellHeight
+                val measuredX = measureCellCenter(
+                    labels, width, height, colorId,
+                    expectedX, expectedY, cellWidth, cellHeight, horizontal = true
+                ) ?: continue
+                horizontalCenters += step.toDouble() to measuredX
+
+                val verticalExpectedX = cornerCenterX
+                val verticalExpectedY = initialTopCenterY + step * cellHeight
+                val measuredY = measureCellCenter(
+                    labels, width, height, colorId,
+                    verticalExpectedX, verticalExpectedY,
+                    cellWidth, cellHeight, horizontal = false
+                ) ?: continue
+                verticalCenters += step.toDouble() to measuredY
+            }
+            if (horizontalCenters.size != 5 || verticalCenters.size != 5) continue
+
+            val horizontalFit = fitLine(horizontalCenters) ?: continue
+            val verticalFit = fitLine(verticalCenters) ?: continue
+            val refinedCellWidth = horizontalFit.first
+            val refinedCellHeight = verticalFit.first
+            val refinedCornerCenterX = horizontalFit.second
+            val refinedCornerCenterY = verticalFit.second + 4.0 * refinedCellHeight
+            val refinedTopCenterY = refinedCornerCenterY - 4.0 * refinedCellHeight
+
+            val refinedAveragePitch = (refinedCellWidth + refinedCellHeight) / 2.0
+            if (refinedCellWidth !in MIN_CELL_PITCH..MAX_CELL_PITCH ||
+                refinedCellHeight !in MIN_CELL_PITCH..MAX_CELL_PITCH ||
+                abs(refinedCellWidth - refinedCellHeight) >
+                    maxOf(0.75, refinedAveragePitch * 0.18)
+            ) continue
+
+            val sampleRadiusX = floor(refinedCellWidth * 0.18).toInt().coerceAtLeast(0)
+            val sampleRadiusY = floor(refinedCellHeight * 0.18).toInt().coerceAtLeast(0)
             var minimumHorizontalMatch = 1.0
             var minimumVerticalMatch = 1.0
             var maximumUnexpectedMatch = 0.0
             var valid = true
 
-            // Verify all nine marked cells and make sure the other sixteen
-            // positions in the 5x5 area do not contain the marker color.
+            // Re-check all nine marked cells and all sixteen empty cells at
+            // the refined geometry. A false or partial pattern is rejected.
             for (row in 0 until 5) {
                 for (column in 0 until 5) {
-                    val centerX = (cornerCenterX + column * cellWidth).roundToInt()
-                    val centerY = (topLeftCenterY + row * cellHeight).roundToInt()
+                    val centerX = (refinedCornerCenterX + column * refinedCellWidth).roundToInt()
+                    val centerY = (refinedTopCenterY + row * refinedCellHeight).roundToInt()
                     val fraction = matchingFraction(
                         labels, width, height, colorId,
                         centerX, centerY, sampleRadiusX, sampleRadiusY
@@ -247,8 +289,8 @@ object BoardScaleCalibrator {
             }
             if (!valid) continue
 
-            val leftGridLine = searchArea.left + cornerCenterX - cellWidth / 2.0
-            val bottomGridLine = searchArea.top + cornerCenterY + cellHeight / 2.0
+            val leftGridLine = searchArea.left + refinedCornerCenterX - refinedCellWidth / 2.0
+            val bottomGridLine = searchArea.top + refinedCornerCenterY + refinedCellHeight / 2.0
             val horizontalConfidence = (minimumHorizontalMatch -
                 maximumUnexpectedMatch * 0.25).coerceIn(0.0, 1.0)
             val verticalConfidence = (minimumVerticalMatch -
@@ -256,8 +298,8 @@ object BoardScaleCalibrator {
             val confidence = minOf(horizontalConfidence, verticalConfidence)
             val candidate = Candidate(
                 alignment = Alignment(
-                    cellWidth = cellWidth,
-                    cellHeight = cellHeight,
+                    cellWidth = refinedCellWidth,
+                    cellHeight = refinedCellHeight,
                     leftGridLine = leftGridLine,
                     bottomGridLine = bottomGridLine,
                     horizontalConfidence = horizontalConfidence,
@@ -274,6 +316,59 @@ object BoardScaleCalibrator {
         }
 
         return best?.let { Detection.Found(it.alignment) } ?: Detection.NotFound
+    }
+
+    /**
+     * Measures the center of one marker cell using only its interior pixels.
+     * Coordinates are returned in continuous screen-pixel space (pixel centers
+     * are shifted by +0.5 so the result describes the cell's geometric center).
+     */
+    private fun measureCellCenter(
+        labels: IntArray,
+        width: Int,
+        height: Int,
+        colorId: Int,
+        expectedX: Double,
+        expectedY: Double,
+        pitchX: Double,
+        pitchY: Double,
+        horizontal: Boolean
+    ): Double? {
+        val radiusX = floor(pitchX * 0.30).toInt().coerceAtLeast(0)
+        val radiusY = floor(pitchY * 0.30).toInt().coerceAtLeast(0)
+        val centerX = expectedX.roundToInt()
+        val centerY = expectedY.roundToInt()
+        var sum = 0.0
+        var count = 0
+        for (y in centerY - radiusY..centerY + radiusY) {
+            if (y !in 0 until height) continue
+            for (x in centerX - radiusX..centerX + radiusX) {
+                if (x !in 0 until width || labels[y * width + x] != colorId) continue
+                sum += if (horizontal) x + 0.5 else y + 0.5
+                count++
+            }
+        }
+        val windowArea = (radiusX * 2 + 1) * (radiusY * 2 + 1)
+        if (count < maxOf(1, (windowArea * 0.30).roundToInt())) return null
+        return sum / count
+    }
+
+    /** Returns slope and intercept for y = slope*x + intercept. */
+    private fun fitLine(points: List<Pair<Double, Double>>): Pair<Double, Double>? {
+        if (points.size < 3) return null
+        val meanX = points.sumOf { it.first } / points.size
+        val meanY = points.sumOf { it.second } / points.size
+        var covariance = 0.0
+        var variance = 0.0
+        for ((x, y) in points) {
+            covariance += (x - meanX) * (y - meanY)
+            variance += (x - meanX) * (x - meanX)
+        }
+        if (variance <= 0.0) return null
+        val slope = covariance / variance
+        val intercept = meanY - slope * meanX
+        if (!slope.isFinite() || !intercept.isFinite()) return null
+        return slope to intercept
     }
 
     private fun matchingFraction(
