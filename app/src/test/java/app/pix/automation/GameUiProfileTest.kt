@@ -65,6 +65,55 @@ class GameUiProfileTest {
     }
 
     @Test
+    fun canvasTopStartsAtBottomOfOnlineCounterRatherThanHeaderDivider() {
+        val size = GameUiProfile.ScreenSize(709, 1536)
+        val online = GameUiProfile.ScreenRect(530, 307, 156, 59)
+        val layout = GameUiProfile.layoutFromSeparators(
+            size,
+            headerDividerY = 282,
+            actionBarTopY = 1237,
+            navigationTopY = 1346,
+            detectedHudRect = null,
+            onlineCounterRect = online
+        )!!
+
+        assertEquals(online.bottomExclusive + 2, layout.boardRect.top)
+        assertTrue(layout.boardRect.top > layout.headerDividerY + 60)
+        assertEquals(online, layout.onlineCounterRect)
+    }
+
+    @Test
+    fun manualGeometryOverridesTheDetectedCanvasAndButtonPoints() {
+        val original = InterfaceLayoutProfile(
+            referenceWidth = 709,
+            referenceHeight = 1536,
+            canvasLeft = 0.16f,
+            canvasTop = 0.25f,
+            canvasBottom = 0.82f,
+            colorButton = NormalizedRect(0.03f, 0.82f, 0.19f, 0.88f),
+            placeButton = NormalizedRect(0.68f, 0.82f, 0.98f, 0.88f),
+            placeRedProbe = NormalizedRect(0.69f, 0.84f, 0.72f, 0.85f),
+            paletteGrid = NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
+        )
+        GameUiProfile.setManualProfile(original)
+        try {
+            val size = GameUiProfile.ScreenSize(709, 1536)
+            val layout = GameUiProfile.currentLayout(size)
+            assertEquals(114, layout.boardRect.left)
+            assertEquals(384, layout.boardRect.top)
+            assertEquals(1260, layout.boardRect.bottomExclusive)
+
+            val color = GameUiProfile.colorButton(size, layout)
+            val place = GameUiProfile.placeButton(size, layout)
+            assertTrue(color.x < place.x)
+            assertEquals(0.11f * size.width, color.x, 0.1f)
+            assertEquals(0.83f * size.width, place.x, 0.1f)
+        } finally {
+            GameUiProfile.setManualProfile(null)
+        }
+    }
+
+    @Test
     fun rejectsInvalidOrInconsistentSeparatorGeometry() {
         val size = GameUiProfile.ScreenSize(709, 1536)
         assertEquals(
