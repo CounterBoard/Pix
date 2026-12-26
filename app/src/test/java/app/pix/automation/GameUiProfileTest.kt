@@ -13,9 +13,9 @@ class GameUiProfileTest {
     fun detectsPixelBattleViewportInsideSamsungDexMultiWindowScreenshot() {
         val size = GameUiProfile.ScreenSize(1536, 1024)
         val lines = listOf(
-            GameUiProfile.HorizontalLine(181, 692f / 1536f, 422, 1113),
-            GameUiProfile.HorizontalLine(763, 692f / 1536f, 422, 1113),
-            GameUiProfile.HorizontalLine(836, 692f / 1536f, 422, 1113)
+            GameUiProfile.HorizontalLine(181, 692.0 / 1536.0, 422, 1113),
+            GameUiProfile.HorizontalLine(763, 692.0 / 1536.0, 422, 1113),
+            GameUiProfile.HorizontalLine(836, 692.0 / 1536.0, 422, 1113)
         )
         val viewport = GameUiProfile.selectAppViewport(size, lines)
         assertNotNull(viewport)
