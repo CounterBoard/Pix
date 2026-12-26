@@ -122,13 +122,15 @@ object GameUiProfile {
             Bitmap.createBitmap(bitmap, viewport.left, viewport.top, viewport.width, viewport.height)
         }
         try {
+            val viewportHeight = cropped.height
             val lines = findHorizontalLines(cropped)
             val header = lines.firstOrNull {
-                it.y in (height * 0.12f).toInt()..(height * 0.40f).toInt()
+                it.y in (viewportHeight * 0.08f).toInt()..(viewportHeight * 0.45f).toInt()
             } ?: return null
 
             val bottomLines = lines.filter {
-                it.y > (height * 0.70f).toInt() && it.y < (height * 0.985f).toInt()
+                it.y > (viewportHeight * 0.45f).toInt() &&
+                    it.y < (viewportHeight * 0.99f).toInt()
             }
             if (bottomLines.size < 2) return null
             val actionBarTop = bottomLines[bottomLines.lastIndex - 1].y
@@ -170,10 +172,10 @@ object GameUiProfile {
         val width = size.width
         val height = size.height
         val headers = lines.filter {
-            it.y in (height * 0.12f).toInt()..(height * 0.40f).toInt()
+            it.y in (height * 0.08f).toInt()..(height * 0.45f).toInt()
         }
         val bottoms = lines.filter {
-            it.y > (height * 0.70f).toInt() && it.y < (height * 0.985f).toInt()
+            it.y > (height * 0.45f).toInt() && it.y < (height * 0.99f).toInt()
         }
         var best: ScreenRect? = null
         var bestScore = Double.NEGATIVE_INFINITY
@@ -202,10 +204,11 @@ object GameUiProfile {
                         abs(navGap - height * EXPECTED_ACTION_TO_NAV_GAP) * 0.25
                     if (score > bestScore) {
                         bestScore = score
-                        val estimatedHeight = (navigation.y / EXPECTED_NAVIGATION_FRACTION)
-                            .roundToInt().coerceIn((height * MIN_VIEWPORT_HEIGHT_FRACTION).roundToInt(), height)
-                        val estimatedTop = (header.y - estimatedHeight * EXPECTED_HEADER_FRACTION)
-                            .roundToInt()
+                        val estimatedHeight = ((navigation.y - header.y) /
+                        (EXPECTED_NAVIGATION_FRACTION - EXPECTED_HEADER_FRACTION))
+                        .roundToInt().coerceIn((height * MIN_VIEWPORT_HEIGHT_FRACTION).roundToInt(), height)
+                    val estimatedTop = (header.y - estimatedHeight * EXPECTED_HEADER_FRACTION)
+                        .roundToInt()
                         val top = if (abs(estimatedTop) <= estimatedHeight * VIEWPORT_TOP_TOLERANCE) {
                             0
                         } else {
@@ -1099,13 +1102,14 @@ object GameUiProfile {
             bitmap, viewport.left, viewport.top, viewport.width, viewport.height
         )
         try {
+            val viewportHeight = cropped.height
             val lines = findHorizontalLines(cropped)
             val header = lines.firstOrNull {
-                it.y in (bitmap.height * 0.12f).toInt()..(bitmap.height * 0.40f).toInt()
+                it.y in (viewportHeight * 0.08f).toInt()..(viewportHeight * 0.45f).toInt()
             }
             val bottomLines = lines.filter {
-                it.y > (bitmap.height * 0.70f).toInt() &&
-                    it.y < (bitmap.height * 0.985f).toInt()
+                it.y > (viewportHeight * 0.45f).toInt() &&
+                    it.y < (viewportHeight * 0.99f).toInt()
             }
             val online = header?.let { findOnlineCounterRect(cropped, it.y) }
             val detected = detectLayout(bitmap)
@@ -1175,7 +1179,7 @@ object GameUiProfile {
     private const val MIN_HORIZONTAL_RUN_FRACTION = 0.35f
     private const val VIEWPORT_EDGE_TOLERANCE_FRACTION = 0.035f
     private const val MIN_VIEWPORT_WIDTH_FRACTION = 0.35f
-    private const val MIN_HEADER_TO_ACTION_GAP = 0.35f
+    private const val MIN_HEADER_TO_ACTION_GAP = 0.28f
     private const val MIN_ACTION_TO_NAV_GAP = 0.035f
     private const val MAX_ACTION_TO_NAV_GAP = 0.15f
     private const val EXPECTED_HEADER_TO_ACTION_GAP = 0.64f
@@ -1214,7 +1218,7 @@ object GameUiProfile {
     private const val COLOR_GLYPH_TAP_FRACTION = 0.68f
     private const val COLOR_BUTTON_BORDER_LEFT_FRACTION = 0.026f
     private const val COLOR_BUTTON_BORDER_RIGHT_FRACTION = 0.185f
-    private const val COLOR_BUTTON_BORDER_Y_FRACTION = 0.18f
+    private const val COLOR_BUTTON_BORDER_Y_FRACTION = 0.22f
     private const val COLOR_BUTTON_BORDER_SAMPLES = 17
     private const val COLOR_BUTTON_SCAN_LEFT = 0.005f
     private const val COLOR_BUTTON_SCAN_RIGHT = 0.24f
