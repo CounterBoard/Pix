@@ -100,16 +100,17 @@ data class InterfaceLayoutProfile(
             val width = size.width.toFloat()
             val height = size.height.toFloat()
             val actionHeight = layout.actionBarHeight.toFloat()
+            val viewport = layout.viewportRect
             val color = NormalizedRect(
-                0.02f,
+                (viewport.left + viewport.width * 0.015f) / width,
                 (layout.actionBarTopY + actionHeight * 0.16f) / height,
-                0.19f,
+                (viewport.left + viewport.width * 0.13f) / width,
                 (layout.actionBarTopY + actionHeight * 0.86f) / height
             )
             val place = NormalizedRect(
-                0.69f,
+                (viewport.left + viewport.width * 0.79f) / width,
                 (layout.actionBarTopY + actionHeight * 0.14f) / height,
-                0.985f,
+                (viewport.left + viewport.width * 0.99f) / width,
                 (layout.actionBarTopY + actionHeight * 0.88f) / height
             )
             val red = NormalizedRect(
