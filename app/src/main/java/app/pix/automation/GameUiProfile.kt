@@ -27,6 +27,8 @@ object GameUiProfile {
     data class ScreenRect(val left: Int, val top: Int, val width: Int, val height: Int) {
         val rightExclusive: Int get() = left + width
         val bottomExclusive: Int get() = top + height
+        fun offsetX(offset: Int) = copy(left = left + offset)
+        fun offsetY(offset: Int) = copy(top = top + offset)
     }
 
     data class ScreenSize(val width: Int, val height: Int)
@@ -38,13 +40,21 @@ object GameUiProfile {
         val onlineCounterRect: ScreenRect,
         val headerDividerY: Int,
         val actionBarTopY: Int,
-        val navigationTopY: Int
+        val navigationTopY: Int,
+        val viewportRect: ScreenRect = ScreenRect(0, 0, size.width, size.height)
     ) {
         val actionBarHeight: Int get() = navigationTopY - actionBarTopY
         val actionBarCenterY: Float get() = (actionBarTopY + navigationTopY) / 2f
     }
 
-    private data class HorizontalLine(val y: Int, val coverage: Double)
+    internal data class HorizontalLine(
+        val y: Int,
+        val coverage: Double,
+        val left: Int,
+        val right: Int
+    ) {
+        val width: Int get() = right - left + 1
+    }
 
     internal data class PaletteGridLayout(
         val size: ScreenSize,
@@ -101,25 +111,117 @@ object GameUiProfile {
         val height = bitmap.height
         if (width < 240 || height < 480) return null
 
-        val lines = findHorizontalLines(bitmap)
-        val header = lines.firstOrNull {
-            it.y in (height * 0.12f).toInt()..(height * 0.40f).toInt()
-        } ?: return null
-
-        val bottomLines = lines.filter {
-            it.y > (height * 0.70f).toInt() && it.y < (height * 0.985f).toInt()
+        // Pixel Battle may be displayed in a Samsung DeX/freeform window. Its
+        // horizontal rules then span the app window, not the whole display.
+        val viewport = detectAppViewport(bitmap) ?: return null
+        val cropped = if (viewport.left == 0 && viewport.top == 0 &&
+            viewport.width == width && viewport.height == height
+        ) {
+            bitmap
+        } else {
+            Bitmap.createBitmap(bitmap, viewport.left, viewport.top, viewport.width, viewport.height)
         }
-        if (bottomLines.size < 2) return null
-        val actionBarTop = bottomLines[bottomLines.lastIndex - 1].y
-        val online = findOnlineCounterRect(bitmap, header.y) ?: return null
-        return layoutFromSeparators(
-            ScreenSize(width, height),
-            header.y,
-            actionBarTop,
-            bottomLines.last().y,
-            findCoordinateHudRect(bitmap, actionBarTop),
-            online
-        )
+        try {
+            val viewportHeight = cropped.height
+            val lines = findHorizontalLines(cropped)
+            val header = lines.firstOrNull {
+                it.y in (viewportHeight * 0.08f).toInt()..(viewportHeight * 0.45f).toInt()
+            } ?: return null
+
+            val bottomLines = lines.filter {
+                it.y > (viewportHeight * 0.45f).toInt() &&
+                    it.y < (viewportHeight * 0.99f).toInt()
+            }
+            if (bottomLines.size < 2) return null
+            val actionBarTop = bottomLines[bottomLines.lastIndex - 1].y
+            val online = findOnlineCounterRect(cropped, header.y) ?: return null
+            val local = layoutFromSeparators(
+                ScreenSize(cropped.width, cropped.height),
+                header.y,
+                actionBarTop,
+                bottomLines.last().y,
+                findCoordinateHudRect(cropped, actionBarTop),
+                online
+            ) ?: return null
+            return local.copy(
+                size = ScreenSize(width, height),
+                boardRect = local.boardRect.offsetX(viewport.left).offsetY(viewport.top),
+                coordinateHudRect = local.coordinateHudRect.offsetX(viewport.left).offsetY(viewport.top),
+                onlineCounterRect = local.onlineCounterRect.offsetX(viewport.left).offsetY(viewport.top),
+                headerDividerY = local.headerDividerY + viewport.top,
+                actionBarTopY = local.actionBarTopY + viewport.top,
+                navigationTopY = local.navigationTopY + viewport.top,
+                viewportRect = viewport
+            )
+        } finally {
+            if (cropped !== bitmap) cropped.recycle()
+        }
+    }
+
+    /** Finds the app's own viewport from three aligned horizontal UI separators. */
+    internal fun detectAppViewport(bitmap: Bitmap): ScreenRect? {
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val lines = findHorizontalLines(bitmap)
+        return selectAppViewport(size, lines)
+    }
+
+    internal fun selectAppViewport(
+        size: ScreenSize,
+        lines: List<HorizontalLine>
+    ): ScreenRect? {
+        val width = size.width
+        val height = size.height
+        val headers = lines.filter {
+            it.y in (height * 0.08f).toInt()..(height * 0.45f).toInt()
+        }
+        val bottoms = lines.filter {
+            it.y > (height * 0.45f).toInt() && it.y < (height * 0.99f).toInt()
+        }
+        var best: ScreenRect? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        val tolerance = (width * VIEWPORT_EDGE_TOLERANCE_FRACTION).roundToInt().coerceAtLeast(8)
+        for (header in headers) {
+            for (action in bottoms) {
+                if (action.y <= header.y) continue
+                for (navigation in bottoms) {
+                    if (navigation.y <= action.y) continue
+                    val edges = listOf(header, action, navigation)
+                    val left = edges.map { it.left }.average().roundToInt()
+                    val right = edges.map { it.right }.average().roundToInt()
+                    if (edges.any {
+                        abs(it.left - left) > tolerance || abs(it.right - right) > tolerance
+                    }) continue
+                    val viewportWidth = right - left + 1
+                    if (viewportWidth < width * MIN_VIEWPORT_WIDTH_FRACTION) continue
+                    val actionGap = action.y - header.y
+                    val navGap = navigation.y - action.y
+                    if (actionGap < height * MIN_HEADER_TO_ACTION_GAP ||
+                        navGap !in (height * MIN_ACTION_TO_NAV_GAP).toInt()..
+                            (height * MAX_ACTION_TO_NAV_GAP).toInt()
+                    ) continue
+                    val score = viewportWidth -
+                        abs(actionGap - height * EXPECTED_HEADER_TO_ACTION_GAP) * 0.15 -
+                        abs(navGap - height * EXPECTED_ACTION_TO_NAV_GAP) * 0.25
+                    if (score > bestScore) {
+                        bestScore = score
+                        val estimatedHeight = ((navigation.y - header.y) /
+                        (EXPECTED_NAVIGATION_FRACTION - EXPECTED_HEADER_FRACTION))
+                        .roundToInt().coerceIn((height * MIN_VIEWPORT_HEIGHT_FRACTION).roundToInt(), height)
+                    val estimatedTop = (header.y - estimatedHeight * EXPECTED_HEADER_FRACTION)
+                        .roundToInt()
+                        val top = if (abs(estimatedTop) <= estimatedHeight * VIEWPORT_TOP_TOLERANCE) {
+                            0
+                        } else {
+                            estimatedTop.coerceIn(0, height - 1)
+                        }
+                        val bottom = (top + estimatedHeight).coerceAtMost(height)
+                        best = ScreenRect(left.coerceAtLeast(0), top,
+                            (right - left + 1).coerceAtMost(width - left), (bottom - top).coerceAtLeast(1))
+                    }
+                }
+            }
+        }
+        return best
     }
 
     /** Pure geometry stage, kept separate so JVM tests do not need Android Bitmap. */
@@ -330,46 +432,60 @@ object GameUiProfile {
     private fun findHorizontalLines(bitmap: Bitmap): List<HorizontalLine> {
         val width = bitmap.width
         val height = bitmap.height
-        val xStep = (width / MAX_LINE_SAMPLES).coerceAtLeast(2)
         val startY = (height * 0.10f).toInt()
         val endY = (height * 0.99f).toInt()
-        val matches = mutableListOf<Int>()
-
+        val minimumRun = (width * MIN_HORIZONTAL_RUN_FRACTION).roundToInt()
+        val raw = mutableListOf<HorizontalLine>()
         val rowPixels = IntArray(width)
         for (y in startY until endY) {
             bitmap.getPixels(rowPixels, 0, width, 0, y, width, 1)
-            var bright = 0
-            var samples = 0
-            var x = 0
-            while (x < width) {
-                val pixel = rowPixels[x]
-                if (Color.red(pixel) >= LINE_BRIGHTNESS &&
-                    Color.green(pixel) >= LINE_BRIGHTNESS &&
-                    Color.blue(pixel) >= LINE_BRIGHTNESS
-                ) bright++
-                samples++
-                x += xStep
+            var runStart = -1
+            var bestStart = -1
+            var bestEnd = -1
+            for (x in 0 until width) {
+                if (isBrightPixel(rowPixels[x])) {
+                    if (runStart < 0) runStart = x
+                } else if (runStart >= 0) {
+                    if (bestStart < 0 || x - runStart > bestEnd - bestStart + 1) {
+                        bestStart = runStart
+                        bestEnd = x - 1
+                    }
+                    runStart = -1
+                }
             }
-            if (samples > 0 && bright.toDouble() / samples >= FULL_WIDTH_LINE_COVERAGE) {
-                matches += y
+            if (runStart >= 0 &&
+                (bestStart < 0 || width - runStart > bestEnd - bestStart + 1)
+            ) {
+                bestStart = runStart
+                bestEnd = width - 1
+            }
+            if (bestStart >= 0 && bestEnd - bestStart + 1 >= minimumRun) {
+                raw += HorizontalLine(y, (bestEnd - bestStart + 1).toDouble() / width,
+                    bestStart, bestEnd)
             }
         }
+        if (raw.isEmpty()) return emptyList()
 
-        if (matches.isEmpty()) return emptyList()
-        val groups = mutableListOf<MutableList<Int>>()
-        for (y in matches) {
-            val last = groups.lastOrNull()
-            if (last == null || y - last.last() > LINE_GROUP_GAP) {
-                groups += mutableListOf(y)
+        val groups = mutableListOf<MutableList<HorizontalLine>>()
+        val edgeTolerance = (width * VIEWPORT_EDGE_TOLERANCE_FRACTION)
+            .roundToInt().coerceAtLeast(8)
+        for (line in raw) {
+            val previous = groups.lastOrNull()?.lastOrNull()
+            if (previous == null || line.y - previous.y > LINE_GROUP_GAP ||
+                abs(line.left - previous.left) > edgeTolerance ||
+                abs(line.right - previous.right) > edgeTolerance
+            ) {
+                groups += mutableListOf(line)
             } else {
-                last += y
+                groups.last() += line
             }
         }
-
         return groups.map { group ->
             HorizontalLine(
-                y = group[group.size / 2],
-                coverage = 1.0
+                group[group.size / 2].y,
+                group.map { it.coverage }.average(),
+                group.map { it.left }.average().roundToInt(),
+                group.map { it.right }.average().roundToInt()
             )
         }
     }
@@ -501,7 +617,10 @@ object GameUiProfile {
         val bottom = (profile.canvasBottom * size.height).roundToInt()
             .coerceIn(top + 1, size.height - 1)
         return base.copy(
-            boardRect = ScreenRect(left, top, size.width - 1 - left, bottom - top)
+            boardRect = ScreenRect(
+                left, top, (base.viewportRect.rightExclusive - 1 - left).coerceAtLeast(1),
+                bottom - top
+            )
         )
     }
 
@@ -651,10 +770,12 @@ object GameUiProfile {
         rowStep: Float
     ): List<ScreenPoint> {
         val centers = ArrayList<ScreenPoint>(16)
+        val viewport = observedLayout?.takeIf { it.size == size }?.viewportRect
+            ?: ScreenRect(0, 0, size.width, size.height)
         for (row in 0 until 4) {
             for (column in 0 until 4) {
                 centers += ScreenPoint(
-                    size.width * SWATCH_X_FALLBACK[column],
+                    viewport.left + viewport.width * SWATCH_X_FALLBACK[column],
                     firstRowY + row * rowStep
                 )
             }
@@ -666,10 +787,14 @@ object GameUiProfile {
         size: ScreenSize,
         firstRowY: Float,
         rowStep: Float
-    ): ScreenPoint = ScreenPoint(
-        size.width * PALETTE_CLOSE_X_FRACTION,
-        firstRowY - rowStep * PALETTE_CLOSE_Y_OFFSET
-    )
+    ): ScreenPoint {
+        val viewport = observedLayout?.takeIf { it.size == size }?.viewportRect
+            ?: ScreenRect(0, 0, size.width, size.height)
+        return ScreenPoint(
+            viewport.left + viewport.width * PALETTE_CLOSE_X_FRACTION,
+            firstRowY - rowStep * PALETTE_CLOSE_Y_OFFSET
+        )
+    }
 
     /**
      * Finds the four-by-four palette by matching the known palette colors at
@@ -744,14 +869,16 @@ object GameUiProfile {
         val height = size.height
         if (width < 240 || height < 480) return null
 
-        val xCenters = SWATCH_X_FALLBACK.map { width * it }
+        val viewport = observedLayout?.takeIf { it.size == size }?.viewportRect
+            ?: ScreenRect(0, 0, width, height)
+        val xCenters = SWATCH_X_FALLBACK.map { viewport.left + viewport.width * it }
         val horizontalPitch = (xCenters.last() - xCenters.first()) / 3f
         val minRowStep = (horizontalPitch * PALETTE_MIN_ROW_STEP_RATIO).roundToInt()
         val maxRowStep = (horizontalPitch * PALETTE_MAX_ROW_STEP_RATIO).roundToInt()
-        val firstYMin = (height * PALETTE_FIRST_ROW_MIN_FRACTION).roundToInt()
-        val firstYMax = (height * PALETTE_FIRST_ROW_MAX_FRACTION).roundToInt()
-        val expectedFirstY = height * PALETTE_FIRST_ROW_Y_FRACTION
-        val expectedStep = height * PALETTE_ROW_STEP_FRACTION
+        val firstYMin = (viewport.top + viewport.height * PALETTE_FIRST_ROW_MIN_FRACTION).roundToInt()
+        val firstYMax = (viewport.top + viewport.height * PALETTE_FIRST_ROW_MAX_FRACTION).roundToInt()
+        val expectedFirstY = viewport.top + viewport.height * PALETTE_FIRST_ROW_Y_FRACTION
+        val expectedStep = viewport.height * PALETTE_ROW_STEP_FRACTION
 
         var best: PaletteGridLayout? = null
         var bestScore = Double.NEGATIVE_INFINITY
@@ -823,28 +950,65 @@ object GameUiProfile {
 
     fun colorButtonVisible(bitmap: Bitmap): Boolean {
         val layout = layoutFor(bitmap) ?: return false
-        val width = bitmap.width
-        val profile = detectedProfileFor(ScreenSize(bitmap.width, bitmap.height))
-        val profileRect = profile?.colorButton?.toPixels(ScreenSize(bitmap.width, bitmap.height))
-        val y = (profileRect?.top?.plus(2)
-            ?: (layout.actionBarTopY +
-                layout.actionBarHeight * COLOR_BUTTON_BORDER_Y_FRACTION).roundToInt())
-            .coerceIn(0, bitmap.height - 1)
-        val left = profileRect?.left ?: (width * COLOR_BUTTON_BORDER_LEFT_FRACTION).roundToInt()
-        val right = profileRect?.rightExclusive?.minus(1)
-            ?: (width * COLOR_BUTTON_BORDER_RIGHT_FRACTION).roundToInt()
-        var bright = 0
-        var samples = 0
-        for (index in 0 until COLOR_BUTTON_BORDER_SAMPLES) {
-            val x = left + (right - left) * index / (COLOR_BUTTON_BORDER_SAMPLES - 1)
-            if (x !in 0 until width) continue
-            val pixel = bitmap.getPixel(x, y)
-            if (Color.red(pixel) > 220 && Color.green(pixel) > 220 && Color.blue(pixel) > 220) {
-                bright++
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val profileRect = detectedProfileFor(size)?.colorButton?.toPixels(size)
+        if (profileRect != null) {
+            val y = (profileRect.top + 2).coerceIn(0, bitmap.height - 1)
+            var bright = 0
+            var samples = 0
+            for (index in 0 until COLOR_BUTTON_BORDER_SAMPLES) {
+                val x = profileRect.left +
+                    (profileRect.width - 1) * index / (COLOR_BUTTON_BORDER_SAMPLES - 1)
+                val pixel = bitmap.getPixel(x, y)
+                if (Color.red(pixel) > 220 && Color.green(pixel) > 220 && Color.blue(pixel) > 220) bright++
+                samples++
             }
-            samples++
+            return hasColorButtonBorderCoverage(bright, samples)
         }
-        return hasColorButtonBorderCoverage(bright, samples)
+
+        // Button width changes with the embedded WebView scale. Search for
+        // its framed top edge within the left side of the detected app window.
+        val viewport = layout.viewportRect
+        val y = (layout.actionBarTopY +
+            layout.actionBarHeight * COLOR_BUTTON_BORDER_Y_FRACTION).roundToInt()
+            .coerceIn(0, bitmap.height - 1)
+        val xStart = viewport.left + (viewport.width * COLOR_BUTTON_SCAN_LEFT).roundToInt()
+        val xEnd = viewport.left + (viewport.width * COLOR_BUTTON_SCAN_RIGHT).roundToInt()
+        val minimumRun = (viewport.width * COLOR_BUTTON_MIN_RUN_FRACTION).roundToInt()
+        val maximumRun = (viewport.width * COLOR_BUTTON_MAX_RUN_FRACTION).roundToInt()
+        val run = findBrightRun(bitmap, y, xStart, xEnd, minimumRun, maximumRun)
+            ?: return false
+        return run.first - viewport.left <= viewport.width * COLOR_BUTTON_MAX_LEFT_FRACTION
+    }
+
+    private fun findBrightRun(
+        bitmap: Bitmap,
+        y: Int,
+        startX: Int,
+        endX: Int,
+        minimumWidth: Int,
+        maximumWidth: Int
+    ): IntRange? {
+        if (y !in 0 until bitmap.height) return null
+        val from = startX.coerceIn(0, bitmap.width - 1)
+        val to = endX.coerceIn(from, bitmap.width - 1)
+        var runStart = -1
+        var best: IntRange? = null
+        for (x in from..to) {
+            val pixel = bitmap.getPixel(x, y)
+            val bright = Color.red(pixel) > 220 &&
+                Color.green(pixel) > 220 && Color.blue(pixel) > 220
+            if (bright && runStart < 0) runStart = x
+            if ((!bright || x == to) && runStart >= 0) {
+                val runEnd = if (bright && x == to) x else x - 1
+                val runWidth = runEnd - runStart + 1
+                if (runWidth in minimumWidth..maximumWidth &&
+                    (best == null || runWidth > best.last - best.first + 1)
+                ) best = runStart..runEnd
+                runStart = -1
+            }
+        }
+        return best
     }
 
     /**
@@ -860,8 +1024,10 @@ object GameUiProfile {
         )
         val top = profileRect?.top ?: layout.actionBarTopY
         val bottom = profileRect?.bottomExclusive ?: layout.navigationTopY
-        val left = profileRect?.left ?: (bitmap.width * 0.70f).roundToInt()
-        val right = profileRect?.rightExclusive ?: (bitmap.width * 0.98f).roundToInt()
+        val viewport = layout.viewportRect
+        val left = profileRect?.left ?: (viewport.left + viewport.width * 0.70f).roundToInt()
+        val right = profileRect?.rightExclusive
+            ?: (viewport.left + viewport.width * 0.98f).roundToInt()
         val barHeight = (bottom - top).coerceAtLeast(1)
         val xPositions = if (profileRect != null) {
             floatArrayOf(.10f, .22f, .34f, .46f, .58f, .70f, .82f, .94f)
@@ -878,7 +1044,8 @@ object GameUiProfile {
                 val x = if (profileRect != null) {
                     (left + (right - left) * relativeX).roundToInt().coerceIn(0, width - 1)
                 } else {
-                    (width * relativeX).roundToInt().coerceIn(0, width - 1)
+                    (viewport.left + viewport.width * relativeX).roundToInt()
+                        .coerceIn(0, width - 1)
                 }
                 val pixel = bitmap.getPixel(x, y)
                 val color = RgbSample(Color.red(pixel), Color.green(pixel), Color.blue(pixel))
@@ -909,7 +1076,7 @@ object GameUiProfile {
             val x = if (probe != null) {
                 (probe.left + probe.width * fraction).roundToInt()
             } else {
-                (bitmap.width * fraction).roundToInt()
+                (layout.viewportRect.left + layout.viewportRect.width * fraction).roundToInt()
             }.coerceIn(0, bitmap.width - 1)
             val pixel = bitmap.getPixel(x, y)
             if (isPlaceButtonRed(Color.red(pixel), Color.green(pixel), Color.blue(pixel))) {
@@ -924,45 +1091,53 @@ object GameUiProfile {
 
     fun diagnostics(bitmap: Bitmap): String {
         if (bitmap.width <= 0 || bitmap.height <= 0) return "Кадр пустой"
-        val size = ScreenSize(bitmap.width, bitmap.height)
-        val lines = findHorizontalLines(bitmap)
-        val header = lines.firstOrNull {
-            it.y in (bitmap.height * 0.12f).toInt()..(bitmap.height * 0.40f).toInt()
+        val viewport = detectAppViewport(bitmap)
+        if (viewport == null) {
+            return "Кадр ${bitmap.width}×${bitmap.height}; окно Pixel Battle не найдено: " +
+                "не удалось сопоставить три горизонтальные границы одного окна."
         }
-        val bottomLines = lines.filter {
-            it.y > (bitmap.height * 0.70f).toInt() &&
-                it.y < (bitmap.height * 0.985f).toInt()
+        val cropped = if (viewport.left == 0 && viewport.top == 0 &&
+            viewport.width == bitmap.width && viewport.height == bitmap.height
+        ) bitmap else Bitmap.createBitmap(
+            bitmap, viewport.left, viewport.top, viewport.width, viewport.height
+        )
+        try {
+            val viewportHeight = cropped.height
+            val lines = findHorizontalLines(cropped)
+            val header = lines.firstOrNull {
+                it.y in (viewportHeight * 0.08f).toInt()..(viewportHeight * 0.45f).toInt()
+            }
+            val bottomLines = lines.filter {
+                it.y > (viewportHeight * 0.45f).toInt() &&
+                    it.y < (viewportHeight * 0.99f).toInt()
+            }
+            val online = header?.let { findOnlineCounterRect(cropped, it.y) }
+            val detected = detectLayout(bitmap)
+            val layoutStatus = when {
+                header == null -> "не найдена верхняя разделительная линия"
+                bottomLines.size < 2 -> "не найдены две нижние разделительные линии"
+                online == null -> "не найдена рамка «Онлайн»"
+                detected == null -> "найдены элементы, но их геометрия несовместима"
+                else -> "найдены"
+            }
+            val localLayout = detected
+            val buttonStatus = if (localLayout != null) {
+                "Цвет=${colorButtonVisible(bitmap)}, ПОСТАВИТЬ=${placeButtonVisible(bitmap)}"
+            } else {
+                "кнопки не проверены: сначала требуется геометрия окна"
+            }
+            val lineStatus = "верхняя=${header?.y ?: "нет"}, " +
+                "нижние=${bottomLines.joinToString("/") { it.y.toString() }}"
+            val onlineStatus = online?.let {
+                "${it.left + viewport.left},${it.top + viewport.top},${it.width}×${it.height}"
+            } ?: "не найдена"
+            return "Кадр ${bitmap.width}×${bitmap.height}; окно=${viewport.left},${viewport.top}," +
+                "${viewport.width}×${viewport.height}; границы интерфейса=${layoutStatus}; " +
+                "${lineStatus}; рамка «Онлайн»=${onlineStatus}; ${buttonStatus}; " +
+                "палитра=${paletteOpen(bitmap)}"
+        } finally {
+            if (cropped !== bitmap) cropped.recycle()
         }
-        val online = header?.let { findOnlineCounterRect(bitmap, it.y) }
-        val detected = if (header != null && bottomLines.size >= 2 && online != null) {
-            layoutFromSeparators(
-                size,
-                header.y,
-                bottomLines[bottomLines.lastIndex - 1].y,
-                bottomLines.last().y,
-                findCoordinateHudRect(bitmap, bottomLines[bottomLines.lastIndex - 1].y),
-                online
-            )
-        } else null
-        val layoutStatus = when {
-            header == null -> "не найдена верхняя разделительная линия"
-            bottomLines.size < 2 -> "не найдены две нижние разделительные линии"
-            online == null -> "не найдена рамка «Онлайн»"
-            detected == null -> "найдены элементы, но их геометрия несовместима"
-            else -> "найдены"
-        }
-        val buttonStatus = if (detected != null) {
-            "Цвет=${colorButtonVisible(bitmap)}, ПОСТАВИТЬ=${placeButtonVisible(bitmap)}"
-        } else {
-            "кнопки не проверены: сначала требуется геометрия экрана"
-        }
-        val lineStatus = "верхняя=${header?.y ?: "нет"}, нижние=${bottomLines.joinToString("/") { it.y.toString() }}"
-        val onlineStatus = online?.let {
-            "${it.left},${it.top},${it.width}×${it.height}"
-        } ?: "не найдена"
-        return "Кадр ${bitmap.width}×${bitmap.height}; границы интерфейса=${layoutStatus}; " +
-            "${lineStatus}; рамка «Онлайн»=${onlineStatus}; ${buttonStatus}; " +
-            "палитра=${paletteOpen(bitmap)}; размер=${size.width}×${size.height}"
     }
 
     private fun layoutFor(bitmap: Bitmap): ScreenLayout? {
@@ -1001,7 +1176,18 @@ object GameUiProfile {
 
     private const val MAX_LINE_SAMPLES = 350
     private const val LINE_BRIGHTNESS = 205
-    private const val FULL_WIDTH_LINE_COVERAGE = 0.90
+    private const val MIN_HORIZONTAL_RUN_FRACTION = 0.35f
+    private const val VIEWPORT_EDGE_TOLERANCE_FRACTION = 0.035f
+    private const val MIN_VIEWPORT_WIDTH_FRACTION = 0.35f
+    private const val MIN_HEADER_TO_ACTION_GAP = 0.28f
+    private const val MIN_ACTION_TO_NAV_GAP = 0.035f
+    private const val MAX_ACTION_TO_NAV_GAP = 0.15f
+    private const val EXPECTED_HEADER_TO_ACTION_GAP = 0.64f
+    private const val EXPECTED_ACTION_TO_NAV_GAP = 0.073f
+    private const val EXPECTED_HEADER_FRACTION = 0.20f
+    private const val EXPECTED_NAVIGATION_FRACTION = 0.925f
+    private const val MIN_VIEWPORT_HEIGHT_FRACTION = 0.65f
+    private const val VIEWPORT_TOP_TOLERANCE = 0.04f
     private const val LINE_GROUP_GAP = 3
 
     private const val BOARD_LEFT_FRACTION = 0.13f
@@ -1015,7 +1201,7 @@ object GameUiProfile {
     private const val HUD_SCAN_RIGHT_FRACTION = 0.90f
     private const val HUD_SCAN_TOP_OFFSET = 0.08f
     private const val HUD_SCAN_BOTTOM_OFFSET = 0.005f
-    private const val HUD_MIN_LINE_WIDTH_FRACTION = 0.30f
+    private const val HUD_MIN_LINE_WIDTH_FRACTION = 0.24f
     private const val HUD_MIN_HEIGHT_FRACTION = 0.025f
     private const val HUD_MAX_HEIGHT_FRACTION = 0.06f
     private const val HUD_EXPECTED_HEIGHT_FRACTION = 0.036f
@@ -1032,8 +1218,13 @@ object GameUiProfile {
     private const val COLOR_GLYPH_TAP_FRACTION = 0.68f
     private const val COLOR_BUTTON_BORDER_LEFT_FRACTION = 0.026f
     private const val COLOR_BUTTON_BORDER_RIGHT_FRACTION = 0.185f
-    private const val COLOR_BUTTON_BORDER_Y_FRACTION = 0.18f
+    private const val COLOR_BUTTON_BORDER_Y_FRACTION = 0.22f
     private const val COLOR_BUTTON_BORDER_SAMPLES = 17
+    private const val COLOR_BUTTON_SCAN_LEFT = 0.005f
+    private const val COLOR_BUTTON_SCAN_RIGHT = 0.24f
+    private const val COLOR_BUTTON_MIN_RUN_FRACTION = 0.055f
+    private const val COLOR_BUTTON_MAX_RUN_FRACTION = 0.22f
+    private const val COLOR_BUTTON_MAX_LEFT_FRACTION = 0.08f
     private const val PLACE_BUTTON_X_FRACTION = 0.83f
     private const val PALETTE_CLOSE_X_FRACTION = 0.91f
     private const val PALETTE_CLOSE_Y_OFFSET = 1.05f
