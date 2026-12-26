@@ -27,6 +27,7 @@ object GameUiProfile {
     data class ScreenRect(val left: Int, val top: Int, val width: Int, val height: Int) {
         val rightExclusive: Int get() = left + width
         val bottomExclusive: Int get() = top + height
+        fun offsetX(offset: Int) = copy(left = left + offset)
     }
 
     data class ScreenSize(val width: Int, val height: Int)
@@ -597,7 +598,10 @@ object GameUiProfile {
         val bottom = (profile.canvasBottom * size.height).roundToInt()
             .coerceIn(top + 1, size.height - 1)
         return base.copy(
-            boardRect = ScreenRect(left, top, size.width - 1 - left, bottom - top)
+            boardRect = ScreenRect(
+                left, top, (base.viewportRect.rightExclusive - 1 - left).coerceAtLeast(1),
+                bottom - top
+            )
         )
     }
 
@@ -1127,7 +1131,7 @@ object GameUiProfile {
     private const val HUD_SCAN_RIGHT_FRACTION = 0.90f
     private const val HUD_SCAN_TOP_OFFSET = 0.08f
     private const val HUD_SCAN_BOTTOM_OFFSET = 0.005f
-    private const val HUD_MIN_LINE_WIDTH_FRACTION = 0.30f
+    private const val HUD_MIN_LINE_WIDTH_FRACTION = 0.24f
     private const val HUD_MIN_HEIGHT_FRACTION = 0.025f
     private const val HUD_MAX_HEIGHT_FRACTION = 0.06f
     private const val HUD_EXPECTED_HEIGHT_FRACTION = 0.036f
