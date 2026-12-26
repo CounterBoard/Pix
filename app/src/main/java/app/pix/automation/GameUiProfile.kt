@@ -28,6 +28,7 @@ object GameUiProfile {
         val rightExclusive: Int get() = left + width
         val bottomExclusive: Int get() = top + height
         fun offsetX(offset: Int) = copy(left = left + offset)
+        fun offsetY(offset: Int) = copy(top = top + offset)
     }
 
     data class ScreenSize(val width: Int, val height: Int)
@@ -113,10 +114,12 @@ object GameUiProfile {
         // Pixel Battle may be displayed in a Samsung DeX/freeform window. Its
         // horizontal rules then span the app window, not the whole display.
         val viewport = detectAppViewport(bitmap) ?: return null
-        val cropped = if (viewport.left == 0 && viewport.width == width) {
+        val cropped = if (viewport.left == 0 && viewport.top == 0 &&
+            viewport.width == width && viewport.height == height
+        ) {
             bitmap
         } else {
-            Bitmap.createBitmap(bitmap, viewport.left, 0, viewport.width, height)
+            Bitmap.createBitmap(bitmap, viewport.left, viewport.top, viewport.width, viewport.height)
         }
         try {
             val lines = findHorizontalLines(cropped)
@@ -140,9 +143,12 @@ object GameUiProfile {
             ) ?: return null
             return local.copy(
                 size = ScreenSize(width, height),
-                boardRect = local.boardRect.offsetX(viewport.left),
-                coordinateHudRect = local.coordinateHudRect.offsetX(viewport.left),
-                onlineCounterRect = local.onlineCounterRect.offsetX(viewport.left),
+                boardRect = local.boardRect.offsetX(viewport.left).offsetY(viewport.top),
+                coordinateHudRect = local.coordinateHudRect.offsetX(viewport.left).offsetY(viewport.top),
+                onlineCounterRect = local.onlineCounterRect.offsetX(viewport.left).offsetY(viewport.top),
+                headerDividerY = local.headerDividerY + viewport.top,
+                actionBarTopY = local.actionBarTopY + viewport.top,
+                navigationTopY = local.navigationTopY + viewport.top,
                 viewportRect = viewport
             )
         } finally {
@@ -196,8 +202,18 @@ object GameUiProfile {
                         abs(navGap - height * EXPECTED_ACTION_TO_NAV_GAP) * 0.25
                     if (score > bestScore) {
                         bestScore = score
-                        best = ScreenRect(left.coerceAtLeast(0), 0,
-                            (right - left + 1).coerceAtMost(width - left), height)
+                        val estimatedHeight = (navigation.y / EXPECTED_NAVIGATION_FRACTION)
+                            .roundToInt().coerceIn((height * MIN_VIEWPORT_HEIGHT_FRACTION).roundToInt(), height)
+                        val estimatedTop = (header.y - estimatedHeight * EXPECTED_HEADER_FRACTION)
+                            .roundToInt()
+                        val top = if (abs(estimatedTop) <= estimatedHeight * VIEWPORT_TOP_TOLERANCE) {
+                            0
+                        } else {
+                            estimatedTop.coerceIn(0, height - 1)
+                        }
+                        val bottom = (top + estimatedHeight).coerceAtMost(height)
+                        best = ScreenRect(left.coerceAtLeast(0), top,
+                            (right - left + 1).coerceAtMost(width - left), (bottom - top).coerceAtLeast(1))
                     }
                 }
             }
@@ -1069,8 +1085,11 @@ object GameUiProfile {
             return "Кадр ${bitmap.width}×${bitmap.height}; окно Pixel Battle не найдено: " +
                 "не удалось сопоставить три горизонтальные границы одного окна."
         }
-        val cropped = if (viewport.left == 0 && viewport.width == bitmap.width) bitmap
-            else Bitmap.createBitmap(bitmap, viewport.left, 0, viewport.width, bitmap.height)
+        val cropped = if (viewport.left == 0 && viewport.top == 0 &&
+            viewport.width == bitmap.width && viewport.height == bitmap.height
+        ) bitmap else Bitmap.createBitmap(
+            bitmap, viewport.left, viewport.top, viewport.width, viewport.height
+        )
         try {
             val lines = findHorizontalLines(cropped)
             val header = lines.firstOrNull {
@@ -1098,9 +1117,9 @@ object GameUiProfile {
             val lineStatus = "верхняя=${header?.y ?: "нет"}, " +
                 "нижние=${bottomLines.joinToString("/") { it.y.toString() }}"
             val onlineStatus = online?.let {
-                "${it.left + viewport.left},${it.top},${it.width}×${it.height}"
+                "${it.left + viewport.left},${it.top + viewport.top},${it.width}×${it.height}"
             } ?: "не найдена"
-            return "Кадр ${bitmap.width}×${bitmap.height}; окно=${viewport.left},0," +
+            return "Кадр ${bitmap.width}×${bitmap.height}; окно=${viewport.left},${viewport.top}," +
                 "${viewport.width}×${viewport.height}; границы интерфейса=${layoutStatus}; " +
                 "${lineStatus}; рамка «Онлайн»=${onlineStatus}; ${buttonStatus}; " +
                 "палитра=${paletteOpen(bitmap)}"
@@ -1153,6 +1172,10 @@ object GameUiProfile {
     private const val MAX_ACTION_TO_NAV_GAP = 0.15f
     private const val EXPECTED_HEADER_TO_ACTION_GAP = 0.64f
     private const val EXPECTED_ACTION_TO_NAV_GAP = 0.073f
+    private const val EXPECTED_HEADER_FRACTION = 0.185f
+    private const val EXPECTED_NAVIGATION_FRACTION = 0.93f
+    private const val MIN_VIEWPORT_HEIGHT_FRACTION = 0.65f
+    private const val VIEWPORT_TOP_TOLERANCE = 0.04f
     private const val LINE_GROUP_GAP = 3
 
     private const val BOARD_LEFT_FRACTION = 0.13f
