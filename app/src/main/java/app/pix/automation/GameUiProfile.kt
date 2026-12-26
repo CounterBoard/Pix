@@ -1184,8 +1184,8 @@ object GameUiProfile {
     private const val MAX_ACTION_TO_NAV_GAP = 0.15f
     private const val EXPECTED_HEADER_TO_ACTION_GAP = 0.64f
     private const val EXPECTED_ACTION_TO_NAV_GAP = 0.073f
-    private const val EXPECTED_HEADER_FRACTION = 0.185f
-    private const val EXPECTED_NAVIGATION_FRACTION = 0.93f
+    private const val EXPECTED_HEADER_FRACTION = 0.20f
+    private const val EXPECTED_NAVIGATION_FRACTION = 0.925f
     private const val MIN_VIEWPORT_HEIGHT_FRACTION = 0.65f
     private const val VIEWPORT_TOP_TOLERANCE = 0.04f
     private const val LINE_GROUP_GAP = 3
