@@ -26,6 +26,12 @@ class InterfaceLayoutProfileTest {
     }
 
     @Test
+    fun reported1080By2392DisplayRemainsCompatibleWithReferenceProfile() {
+        val profile = detectedProfile()
+        assertTrue(profile.isCompatibleWith(GameUiProfile.ScreenSize(1080, 2392)))
+    }
+
+    @Test
     fun automaticallyDetectedProfileIsRejectedForDifferentOrientationOrAspectRatio() {
         val profile = detectedProfile()
         assertFalse(profile.isCompatibleWith(GameUiProfile.ScreenSize(1536, 709)))

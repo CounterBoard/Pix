@@ -2296,7 +2296,9 @@ class PixAccessibilityService : AccessibilityService() {
 
         private const val TEMPLATE_FILE_NAME = "pixel-template.png"
         private const val DRAW_ORDER_FILE_NAME = "pixel-template.order"
-        private const val GUIDE_HIDE_DELAY_MS = 80L
+        // Wait for the overlay window (including the interface-setup panel) to
+        // leave the captured display and for the compositor to present that frame.
+        private const val GUIDE_HIDE_DELAY_MS = 260L
         private const val GUIDE_VISIBLE_SETTLE_MS = 260L
         private const val UI_SETTLE_MS = 180L
         private const val TAP_DURATION_MS = 65L

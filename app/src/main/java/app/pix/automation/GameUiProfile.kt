@@ -925,15 +925,43 @@ object GameUiProfile {
     fun diagnostics(bitmap: Bitmap): String {
         if (bitmap.width <= 0 || bitmap.height <= 0) return "Кадр пустой"
         val size = ScreenSize(bitmap.width, bitmap.height)
-        val layout = layoutFor(bitmap)
-        val hasDetectedLayout = observedLayout?.size == size
-        val placeY = layout?.actionBarCenterY?.roundToInt() ?: -1
-        val sampleX = (bitmap.width * .712f).roundToInt().coerceIn(0, bitmap.width - 1)
-        val sampleY = placeY.coerceIn(0, bitmap.height - 1)
-        val place = bitmap.getPixel(sampleX, sampleY)
-        return "Кадр ${bitmap.width}×${bitmap.height}; границы интерфейса найдены=${hasDetectedLayout}; " +
-            "линии=${layout?.headerDividerY}/${layout?.actionBarTopY}/${layout?.navigationTopY}; " +
-            "кнопка «Поставить» RGB(${Color.red(place)},${Color.green(place)},${Color.blue(place)}); " +
+        val lines = findHorizontalLines(bitmap)
+        val header = lines.firstOrNull {
+            it.y in (bitmap.height * 0.12f).toInt()..(bitmap.height * 0.40f).toInt()
+        }
+        val bottomLines = lines.filter {
+            it.y > (bitmap.height * 0.70f).toInt() &&
+                it.y < (bitmap.height * 0.985f).toInt()
+        }
+        val online = header?.let { findOnlineCounterRect(bitmap, it.y) }
+        val detected = if (header != null && bottomLines.size >= 2 && online != null) {
+            layoutFromSeparators(
+                size,
+                header.y,
+                bottomLines[bottomLines.lastIndex - 1].y,
+                bottomLines.last().y,
+                findCoordinateHudRect(bitmap, bottomLines[bottomLines.lastIndex - 1].y),
+                online
+            )
+        } else null
+        val layoutStatus = when {
+            header == null -> "не найдена верхняя разделительная линия"
+            bottomLines.size < 2 -> "не найдены две нижние разделительные линии"
+            online == null -> "не найдена рамка «Онлайн»"
+            detected == null -> "найдены элементы, но их геометрия несовместима"
+            else -> "найдены"
+        }
+        val buttonStatus = if (detected != null) {
+            "Цвет=${colorButtonVisible(bitmap)}, ПОСТАВИТЬ=${placeButtonVisible(bitmap)}"
+        } else {
+            "кнопки не проверены: сначала требуется геометрия экрана"
+        }
+        val lineStatus = "верхняя=${header?.y ?: "нет"}, нижние=${bottomLines.joinToString("/") { it.y.toString() }}"
+        val onlineStatus = online?.let {
+            "${it.left},${it.top},${it.width}×${it.height}"
+        } ?: "не найдена"
+        return "Кадр ${bitmap.width}×${bitmap.height}; границы интерфейса=${layoutStatus}; " +
+            "${lineStatus}; рамка «Онлайн»=${onlineStatus}; ${buttonStatus}; " +
             "палитра=${paletteOpen(bitmap)}; размер=${size.width}×${size.height}"
     }
 
