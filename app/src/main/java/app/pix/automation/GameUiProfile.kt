@@ -40,12 +40,12 @@ object GameUiProfile {
         val onlineCounterRect: ScreenRect,
         val headerDividerY: Int,
         val actionBarTopY: Int,
-        val navigationTopY: Int
+        val navigationTopY: Int,
+        val viewportRect: ScreenRect = ScreenRect(0, 0, size.width, size.height)
     ) {
         val actionBarHeight: Int get() = navigationTopY - actionBarTopY
-        val actionBarCenterY: Float get() = (actionBarTopY + navigationTopY) / 2f,
-        val viewportRect: ScreenRect = ScreenRect(0, 0, size.width, size.height)
-    )
+        val actionBarCenterY: Float get() = (actionBarTopY + navigationTopY) / 2f
+    }
 
     internal data class HorizontalLine(
         val y: Int,
