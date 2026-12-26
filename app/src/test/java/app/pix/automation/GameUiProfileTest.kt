@@ -10,6 +10,33 @@ import org.junit.Test
 
 class GameUiProfileTest {
     @Test
+    fun detectsPixelBattleViewportInsideSamsungDexMultiWindowScreenshot() {
+        val size = GameUiProfile.ScreenSize(1536, 1024)
+        val lines = listOf(
+            GameUiProfile.HorizontalLine(181, 692f / 1536f, 422, 1113),
+            GameUiProfile.HorizontalLine(763, 692f / 1536f, 422, 1113),
+            GameUiProfile.HorizontalLine(836, 692f / 1536f, 422, 1113)
+        )
+        val viewport = GameUiProfile.selectAppViewport(size, lines)
+        assertNotNull(viewport)
+        assertEquals(422, viewport!!.left)
+        assertEquals(692, viewport.width)
+        assertEquals(0, viewport.top)
+        assertEquals(899, viewport.height)
+    }
+
+    @Test
+    fun rejectsUnrelatedHorizontalSegmentsThatDoNotShareWindowEdges() {
+        val size = GameUiProfile.ScreenSize(1536, 1024)
+        val lines = listOf(
+            GameUiProfile.HorizontalLine(181, 0.45, 422, 1113),
+            GameUiProfile.HorizontalLine(763, 0.27, 0, 414),
+            GameUiProfile.HorizontalLine(836, 0.45, 422, 1113)
+        )
+        assertEquals(null, GameUiProfile.selectAppViewport(size, lines))
+    }
+
+    @Test
     fun actionBarAnchorsFollowDifferentVerticalLayouts() {
         val firstSize = GameUiProfile.ScreenSize(709, 1536)
         val secondSize = GameUiProfile.ScreenSize(694, 1536)
