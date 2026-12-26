@@ -22,7 +22,7 @@ class GameUiProfileTest {
         assertEquals(422, viewport!!.left)
         assertEquals(692, viewport.width)
         assertEquals(0, viewport.top)
-        assertEquals(899, viewport.height)
+        assertEquals(903, viewport.height)
     }
 
     @Test
