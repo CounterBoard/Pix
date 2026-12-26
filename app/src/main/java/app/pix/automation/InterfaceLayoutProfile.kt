@@ -103,7 +103,7 @@ data class InterfaceLayoutProfile(
             val viewport = layout.viewportRect
             val color = NormalizedRect(
                 (viewport.left + viewport.width * 0.015f) / width,
-                (layout.actionBarTopY + actionHeight * 0.16f) / height,
+                (layout.actionBarTopY + actionHeight * 0.20f) / height,
                 (viewport.left + viewport.width * 0.13f) / width,
                 (layout.actionBarTopY + actionHeight * 0.86f) / height
             )
