@@ -130,7 +130,12 @@ data class InterfaceLayoutProfile(
                     (last.x + horizontalStep * 0.47f) / width,
                     (last.y + verticalStep * 0.47f) / height
                 )
-            } ?: NormalizedRect(0.04f, 0.70f, 0.96f, 0.94f)
+            } ?: NormalizedRect(
+                (viewport.left + viewport.width * 0.04f) / width,
+                (viewport.top + viewport.height * 0.70f) / height,
+                (viewport.left + viewport.width * 0.96f) / width,
+                (viewport.top + viewport.height * 0.94f) / height
+            )
             return InterfaceLayoutProfile(
                 size.width,
                 size.height,
