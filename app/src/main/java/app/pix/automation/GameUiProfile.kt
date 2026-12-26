@@ -767,10 +767,12 @@ object GameUiProfile {
         rowStep: Float
     ): List<ScreenPoint> {
         val centers = ArrayList<ScreenPoint>(16)
+        val viewport = observedLayout?.takeIf { it.size == size }?.viewportRect
+            ?: ScreenRect(0, 0, size.width, size.height)
         for (row in 0 until 4) {
             for (column in 0 until 4) {
                 centers += ScreenPoint(
-                    size.width * SWATCH_X_FALLBACK[column],
+                    viewport.left + viewport.width * SWATCH_X_FALLBACK[column],
                     firstRowY + row * rowStep
                 )
             }
@@ -860,14 +862,16 @@ object GameUiProfile {
         val height = size.height
         if (width < 240 || height < 480) return null
 
-        val xCenters = SWATCH_X_FALLBACK.map { width * it }
+        val viewport = observedLayout?.takeIf { it.size == size }?.viewportRect
+            ?: ScreenRect(0, 0, width, height)
+        val xCenters = SWATCH_X_FALLBACK.map { viewport.left + viewport.width * it }
         val horizontalPitch = (xCenters.last() - xCenters.first()) / 3f
         val minRowStep = (horizontalPitch * PALETTE_MIN_ROW_STEP_RATIO).roundToInt()
         val maxRowStep = (horizontalPitch * PALETTE_MAX_ROW_STEP_RATIO).roundToInt()
-        val firstYMin = (height * PALETTE_FIRST_ROW_MIN_FRACTION).roundToInt()
-        val firstYMax = (height * PALETTE_FIRST_ROW_MAX_FRACTION).roundToInt()
-        val expectedFirstY = height * PALETTE_FIRST_ROW_Y_FRACTION
-        val expectedStep = height * PALETTE_ROW_STEP_FRACTION
+        val firstYMin = (viewport.top + viewport.height * PALETTE_FIRST_ROW_MIN_FRACTION).roundToInt()
+        val firstYMax = (viewport.top + viewport.height * PALETTE_FIRST_ROW_MAX_FRACTION).roundToInt()
+        val expectedFirstY = viewport.top + viewport.height * PALETTE_FIRST_ROW_Y_FRACTION
+        val expectedStep = viewport.height * PALETTE_ROW_STEP_FRACTION
 
         var best: PaletteGridLayout? = null
         var bestScore = Double.NEGATIVE_INFINITY
