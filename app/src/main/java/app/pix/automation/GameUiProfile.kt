@@ -784,10 +784,14 @@ object GameUiProfile {
         size: ScreenSize,
         firstRowY: Float,
         rowStep: Float
-    ): ScreenPoint = ScreenPoint(
-        size.width * PALETTE_CLOSE_X_FRACTION,
-        firstRowY - rowStep * PALETTE_CLOSE_Y_OFFSET
-    )
+    ): ScreenPoint {
+        val viewport = observedLayout?.takeIf { it.size == size }?.viewportRect
+            ?: ScreenRect(0, 0, size.width, size.height)
+        return ScreenPoint(
+            viewport.left + viewport.width * PALETTE_CLOSE_X_FRACTION,
+            firstRowY - rowStep * PALETTE_CLOSE_Y_OFFSET
+        )
+    }
 
     /**
      * Finds the four-by-four palette by matching the known palette colors at
