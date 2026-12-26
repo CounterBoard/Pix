@@ -923,30 +923,65 @@ object GameUiProfile {
 
     fun colorButtonVisible(bitmap: Bitmap): Boolean {
         val layout = layoutFor(bitmap) ?: return false
-        val width = bitmap.width
-        val profile = detectedProfileFor(ScreenSize(bitmap.width, bitmap.height))
-        val profileRect = profile?.colorButton?.toPixels(ScreenSize(bitmap.width, bitmap.height))
-        val y = (profileRect?.top?.plus(2)
-            ?: (layout.actionBarTopY +
-                layout.actionBarHeight * COLOR_BUTTON_BORDER_Y_FRACTION).roundToInt())
-            .coerceIn(0, bitmap.height - 1)
-        val viewport = layout.viewportRect
-        val left = profileRect?.left ?: (viewport.left +
-            viewport.width * COLOR_BUTTON_BORDER_LEFT_FRACTION).roundToInt()
-        val right = profileRect?.rightExclusive?.minus(1)
-            ?: (viewport.left + viewport.width * COLOR_BUTTON_BORDER_RIGHT_FRACTION).roundToInt()
-        var bright = 0
-        var samples = 0
-        for (index in 0 until COLOR_BUTTON_BORDER_SAMPLES) {
-            val x = left + (right - left) * index / (COLOR_BUTTON_BORDER_SAMPLES - 1)
-            if (x !in 0 until width) continue
-            val pixel = bitmap.getPixel(x, y)
-            if (Color.red(pixel) > 220 && Color.green(pixel) > 220 && Color.blue(pixel) > 220) {
-                bright++
+        val size = ScreenSize(bitmap.width, bitmap.height)
+        val profileRect = detectedProfileFor(size)?.colorButton?.toPixels(size)
+        if (profileRect != null) {
+            val y = (profileRect.top + 2).coerceIn(0, bitmap.height - 1)
+            var bright = 0
+            var samples = 0
+            for (index in 0 until COLOR_BUTTON_BORDER_SAMPLES) {
+                val x = profileRect.left +
+                    (profileRect.width - 1) * index / (COLOR_BUTTON_BORDER_SAMPLES - 1)
+                val pixel = bitmap.getPixel(x, y)
+                if (Color.red(pixel) > 220 && Color.green(pixel) > 220 && Color.blue(pixel) > 220) bright++
+                samples++
             }
-            samples++
+            return hasColorButtonBorderCoverage(bright, samples)
         }
-        return hasColorButtonBorderCoverage(bright, samples)
+
+        // Button width changes with the embedded WebView scale. Search for
+        // its framed top edge within the left side of the detected app window.
+        val viewport = layout.viewportRect
+        val y = (layout.actionBarTopY +
+            layout.actionBarHeight * COLOR_BUTTON_BORDER_Y_FRACTION).roundToInt()
+            .coerceIn(0, bitmap.height - 1)
+        val xStart = viewport.left + (viewport.width * COLOR_BUTTON_SCAN_LEFT).roundToInt()
+        val xEnd = viewport.left + (viewport.width * COLOR_BUTTON_SCAN_RIGHT).roundToInt()
+        val minimumRun = (viewport.width * COLOR_BUTTON_MIN_RUN_FRACTION).roundToInt()
+        val maximumRun = (viewport.width * COLOR_BUTTON_MAX_RUN_FRACTION).roundToInt()
+        val run = findBrightRun(bitmap, y, xStart, xEnd, minimumRun, maximumRun)
+            ?: return false
+        return run.first - viewport.left <= viewport.width * COLOR_BUTTON_MAX_LEFT_FRACTION
+    }
+
+    private fun findBrightRun(
+        bitmap: Bitmap,
+        y: Int,
+        startX: Int,
+        endX: Int,
+        minimumWidth: Int,
+        maximumWidth: Int
+    ): IntRange? {
+        if (y !in 0 until bitmap.height) return null
+        val from = startX.coerceIn(0, bitmap.width - 1)
+        val to = endX.coerceIn(from, bitmap.width - 1)
+        var runStart = -1
+        var best: IntRange? = null
+        for (x in from..to) {
+            val pixel = bitmap.getPixel(x, y)
+            val bright = Color.red(pixel) > 220 &&
+                Color.green(pixel) > 220 && Color.blue(pixel) > 220
+            if (bright && runStart < 0) runStart = x
+            if ((!bright || x == to) && runStart >= 0) {
+                val runEnd = if (bright && x == to) x else x - 1
+                val runWidth = runEnd - runStart + 1
+                if (runWidth in minimumWidth..maximumWidth &&
+                    (best == null || runWidth > best.last - best.first + 1)
+                ) best = runStart..runEnd
+                runStart = -1
+            }
+        }
+        return best
     }
 
     /**
@@ -1150,6 +1185,11 @@ object GameUiProfile {
     private const val COLOR_BUTTON_BORDER_RIGHT_FRACTION = 0.185f
     private const val COLOR_BUTTON_BORDER_Y_FRACTION = 0.18f
     private const val COLOR_BUTTON_BORDER_SAMPLES = 17
+    private const val COLOR_BUTTON_SCAN_LEFT = 0.005f
+    private const val COLOR_BUTTON_SCAN_RIGHT = 0.24f
+    private const val COLOR_BUTTON_MIN_RUN_FRACTION = 0.055f
+    private const val COLOR_BUTTON_MAX_RUN_FRACTION = 0.22f
+    private const val COLOR_BUTTON_MAX_LEFT_FRACTION = 0.08f
     private const val PLACE_BUTTON_X_FRACTION = 0.83f
     private const val PALETTE_CLOSE_X_FRACTION = 0.91f
     private const val PALETTE_CLOSE_Y_OFFSET = 1.05f
